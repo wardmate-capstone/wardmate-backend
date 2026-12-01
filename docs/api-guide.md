@@ -1700,7 +1700,7 @@ PDF xuất ra **không chứa comment của cán bộ**: backend dùng `DocxComm
 
 | API | Mô tả | Request | Thành công | Lỗi thường gặp |
 |---|---|---|---|---|
-| `GET /{submissionId}/download-docx` | Cán bộ tải DOCX hiện tại của hồ sơ (có thể đã có comment nếu đã annotate trước). Dùng để mở trong web editor, đọc nội dung người dân điền, thêm comment. | — | 200 binary DOCX stream | 403 không phải officer; 404 không tìm thấy hồ sơ; 400 blob bị xóa. |
+| `GET /{submissionId}/download-docx` | Cán bộ tải DOCX hiện tại của hồ sơ (có thể đã có comment nếu đã annotate trước). Dùng để đọc nội dung người dân điền hoặc thêm comment (nếu là cán bộ đang thụ lý). Hỗ trợ cả cán bộ cùng phường (DOC-READ-WARD-01, hồ sơ không phải `DRAFT`, không phải của chính mình) và chuyên viên đang tham vấn hồ sơ ở chế độ chỉ đọc. | — | 200 binary DOCX stream | 403 không phải officer / hồ sơ của chính mình / chưa được phân công hay tham vấn hợp lệ; 404 không tìm thấy hồ sơ; 400 blob bị xóa. |
 | `PUT /{submissionId}/annotate-docx` | Cán bộ lưu lại DOCX **có comment** từ web editor. DOCX mới thay thế bản hiện tại trong Blob. `Status` giữ nguyên (`Submitted` hoặc `RevisionRequested`). Người dân sẽ thấy comment khi mở lại. | `multipart/form-data`: trường `file` (DOCX ≤ 20MB) | 200 `{submissionId, status, fileName, fileSizeBytes, updatedAt, message}` | 403 không phải officer; 404 hồ sơ không tồn tại; 400 file rỗng/không hợp lệ/không phải DOCX; 400 status không phải `Submitted`/`RevisionRequested`; 503 Blob upload lỗi. |
 | `POST /{submissionId}/request-revision` | Cán bộ trả hồ sơ lại và yêu cầu người dân sửa. Thường gọi **sau** `annotate-docx` để người dân biết cần mở lại file có comment. `Status: Submitted → RevisionRequested`. | JSON: `{ "comment": "Cần bổ sung giấy khai sinh." }` | 200 `{submissionId, status, ...}` | 403 không phải officer; 404 hồ sơ không tồn tại; 400 status không phải `Submitted`; 400 comment rỗng. |
 | `POST /{submissionId}/confirm-readiness` | Cán bộ phê xác nhận giấy tờ sẵn sàng. `Status: Submitted → ReadyForDownload`. Sau bước này người dân mới được gọi `generate-pdf`. | JSON: `{}` (officerId lấy tự động từ JWT `sub` claim) | 200 `{submissionId, message: "Workflow đã xác nhận giấy tờ sẵn sàng và đồng bộ đơn.", ...}` | 403 không phải officer; 404 hồ sơ không tồn tại; 400 status không phải `Submitted`. |
@@ -4804,7 +4804,7 @@ Quyền đọc: `workflow.consultation.read`. Quyền tạo/đóng: Manager có 
 - **Method & Route:** `POST /api/v1/applications/{id}/consultations`
 - **Ai dùng:** Manager có `workflow.dispatch.write`.
 - **Body:** `{ specialistId: Guid, expectedAssignmentVersion: long, question: string }`.
-- **Kiểm tra nghiệp vụ:** Hồ sơ ở trạng thái `UNDER_REVIEW`, có cán bộ thụ lý chính; `specialistId` phải là cán bộ khác người thụ lý chính và khác người nộp, hoạt động, cùng phường, phụ trách cùng lĩnh vực (`categoryId`), có quyền `workflow.consultation.respond`, có ca làm việc và không trong thời gian nghỉ; không có tham vấn chưa đóng cho cùng chuyên viên trên hồ sơ này; `expectedAssignmentVersion` khớp.
+- **Kiểm tra nghiệp vụ:** Hồ sơ ở trạng thái `UNDER_REVIEW`, có cán bộ thụ lý chính; `specialistId` phải là cán bộ khác người thụ lý chính và khác người nộp, hoạt động, cùng phường, phụ trách cùng lĩnh vực (`categoryId`), có quyền `workflow.consultation.respond`, có ca làm việc và không trong thời gian nghỉ; `expectedAssignmentVersion` khớp. Cho phép tạo nhiều phiếu tham vấn (đồng thời hoặc nối tiếp) cho cùng một chuyên viên trên cùng một hồ sơ ngay cả khi phiếu trước chưa đóng (`OPEN`/`ANSWERED`).
 - **Kết quả 200:** `ApplicationConsultation` `{ id, applicationId, specialistId, requestedBy, applicationVersion, assignmentVersion, question, status: "OPEN", version: 0, createdAtUtc }`.
 
 #### 16. Trả lời tham vấn
@@ -4822,7 +4822,7 @@ Quyền đọc: `workflow.consultation.read`. Quyền tạo/đóng: Manager có 
 
 #### 18. Xác thực quyền đọc tài liệu tham vấn
 - **Method & Route:** `GET /api/v1/applications/{id}/consultations/document-access`
-- **Ai dùng:** Chuyên viên có `workflow.consultation.respond` để hệ thống `DocumentForm` xác thực quyền đọc hồ sơ/tài liệu đính kèm khi tham vấn.
+- **Ai dùng:** Chuyên viên có `workflow.consultation.respond` để hệ thống `DocumentForm` xác thực quyền đọc hồ sơ, giấy tờ đính kèm và tải tờ khai DOCX (`GET /api/v1/officer/submissions/{submissionId}/download-docx`, `GET /api/v1/applications/{id}/file-versions`) ở chế độ chỉ đọc khi tham vấn.
 - **Kiểm tra nghiệp vụ:** Tồn tại tham vấn chưa đóng (`status != 'CLOSED'`), đúng chuyên viên, đúng version phân công và phiên bản hồ sơ.
 - **Kết quả 200:** `{ allowed: true, applicationId, version }`.
 
@@ -5178,7 +5178,7 @@ Các đường dẫn bên dưới dùng tiền tố `/api/v1/applications/{appli
 | POST `requests` | A đang phụ trách hồ sơ cần ý kiến | Gửi `{ "expectedAssignmentVersion": 1, "question": "Cần đối chiếu giấy tờ nào?" }`. Dùng phiên bản thật của hồ sơ. Nhận yêu cầu PENDING_DISPATCH, specialistId còn null. |
 | GET `/api/v1/staffing/consultations?status=PENDING_DISPATCH` | Manager mở hộp việc | Trả items, page, pageSize, total; bỏ status để xem mọi trạng thái trong phạm vi. |
 | GET `specialist-candidates` | Manager chọn B | Không có body. Hiện fullName, eligible và blockingReasons. Đủ điều kiện góp ý không đồng nghĩa đủ điều kiện tiếp nhận. Trong chế độ test (`Staffing:SkipShiftCheck=true`), trả thêm header `X-Staffing-Shift-Check: skipped` và bỏ qua kiểm tra `NO_ACTIVE_SHIFT`. |
-| POST `{id}/dispatch` | Manager gửi câu hỏi cho B | Gửi expectedVersion của yêu cầu và specialistId của B. Trả OPEN; A vẫn phụ trách. |
+| POST `{id}/dispatch` | Manager gửi câu hỏi cho B | Gửi expectedVersion của yêu cầu và specialistId của B. Trả OPEN; A vẫn phụ trách. Có thể giao cho B ngay cả khi B đang có phiếu tham vấn khác chưa đóng trên cùng hồ sơ. |
 | POST `{id}/answer` | B trả lời | Gửi expectedVersion, text và willingToTakeOver (true nếu đề nghị nhận hồ sơ). Trả ANSWERED; chưa chuyển hồ sơ. |
 | POST `{id}/close` | Manager quyết định | Gửi expectedVersion, text (lý do), decision. DECLINE_REQUEST khi đang chờ; KEEP_ASSIGNEE sau trả lời; TRANSFER_TO_SPECIALIST sau trả lời cần thêm expectedAssignmentVersion hiện tại. Trả CLOSED. Tải lại hồ sơ để hiển thị cán bộ và phiên bản phân công mới. |
 

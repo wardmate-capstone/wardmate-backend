@@ -3,6 +3,56 @@
 
 # WardMate — Nhật ký phát triển
 
+## DOC-CONSULT-READ-01 — Mở quyền chỉ đọc tải tờ khai DOCX cho chuyên viên tham vấn và cán bộ cùng phường | 2026-12-01 22:43 (Asia/Saigon)
+
+- **Mục đích:** Khắc phục lỗi 403 `document.application_forbidden` khi chuyên viên tham vấn (hoặc cán bộ cùng phường xem hồ sơ chỉ đọc theo `DOC-READ-WARD-01`) bấm tải tờ khai Word qua `GET /api/v1/officer/submissions/{submissionId}/download-docx` trong luồng tham vấn chuyên môn.
+- **Thay đổi logic:**
+  - `ApplicationReadRules.AllowOfficerReadFallback(write, allowReadOnly)`: chỉ cho phép chế độ đọc (`wardRead` / fallback tham vấn) khi `!write && allowReadOnly`.
+  - `ApplicationAccess.OfficerSubmission`: thêm tham số `allowReadOnly = false` và tách helper dùng chung `AllowConsultationFallback(applicationId, error, ct)` (chia sẻ với `Read` và `Officer`) để kiểm tra `CheckConsultationAccess` khi `Check` trả 403/404.
+  - `OfficerSubmissionsController.DownloadDocx`: truyền `allowReadOnly: true`; giữ nguyên `AnnotateDocx` (`write: true`) và `ApplicationAccess.Decide` (`allowReadOnly: false`) chỉ dành cho cán bộ đang phụ trách.
+- **Đường dẫn thay đổi:**
+  - Sửa: `src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.Application/Services/ApplicationReadRules.cs`
+  - Sửa: `src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.API/Security/ApplicationAccess.cs`
+  - Sửa: `src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.API/Controllers/OfficerSubmissionsController.cs`
+  - Sửa: `tests/WardMate.UnitTests/DocumentForm/ApplicationReadRulesTests.cs` (+4 theory cases kiểm tra `AllowOfficerReadFallback` + `Allowed`)
+  - Sửa: `docs/system-constraints.md`, `docs/api-guide.md`, `PROGRESS.md`
+- **Endpoint ảnh hưởng:**
+  - `GET /api/v1/officer/submissions/{submissionId}/download-docx`: 200 binary DOCX cho cả cán bộ phụ trách, cán bộ cùng phường (hồ sơ khác `DRAFT`, không phải của chính mình) và chuyên viên tham vấn đang mở phiếu; giữ 403/404 khi sai phạm vi, hồ sơ `DRAFT` hoặc là chủ hồ sơ.
+- **Kết quả build & test:**
+  - `dotnet build WardMate.sln -c Release -warnaserror --no-restore --disable-build-servers -m:1`: **0 errors, 0 warnings**
+  - `dotnet test WardMate.sln -c Release --no-build --disable-build-servers -m:1`: **300/300 passed** (0 failed, 0 skipped; +4 test cases ở `ApplicationReadRulesTests`, unit level, không có HTTP/DB thật cho `ApplicationAccess`).
+- **Lưu ý Frontend:**
+  - Sau khi deploy `WardMate.Services.DocumentForm`, nút tải tờ khai (`officerDownloadSubmission`) trong modal `Tài liệu tham vấn` không còn bị 403. Tuy nhiên ở phía FE (`ConsultationsView.tsx`), người dùng vẫn phải bấm vào nút tên tệp (`TK1-TS.docx`) bên trong modal mới kích hoạt tải preview (FE chưa tự chọn tệp đầu tiên và chưa hiện formData/thông tin hồ sơ trong modal tham vấn).
+
+## STAFFING-CONSULT-MULTI-01 — Cho phép tham vấn lại cùng chuyên viên nhiều lần trên một hồ sơ | 2026-12-01 22:21 (Asia/Saigon)
+
+- **Mục đích:** Bỏ ràng buộc chỉ cho phép tối đa 1 phiếu tham vấn chưa đóng (`status <> 'CLOSED'`) cho mỗi cặp `(application_id, specialist_id)`, giúp Manager hoặc cán bộ phụ trách (qua điều phối của Manager) có thể gửi và điều phối nhiều lượt tham vấn (đồng thời hoặc nối tiếp) cho cùng một chuyên viên trên cùng một hồ sơ ngay cả khi phiếu tham vấn trước đó vẫn đang `OPEN` hoặc `ANSWERED`.
+- **Thay đổi logic & DB:**
+  - `ConsultationService.Dispatch` và `ConsultationService.Create`: bỏ kiểm tra trả lỗi `409 consultation.already_open` (`AnyAsync(... && c.Status != "CLOSED")`); đồng thời `LockedApplication` và `Create` dùng chung nhánh `IsRelational()` (`FOR UPDATE` trên PostgreSQL, `SingleOrDefaultAsync` trên InMemory unit test).
+  - `WorkflowDbContext` & EF Migration `20261201151433_AllowMultipleSpecialistConsultations`: bỏ partial unique index `ix_application_consultations_application_id_specialist_id` (`WHERE status <> 'CLOSED'`), thay bằng non-unique index `(application_id, specialist_id)`.
+  - Giữ nguyên: tối đa 1 yêu cầu `PENDING_DISPATCH` tại một thời điểm trên cùng `(application_id, assignment_version)` (`409 already_pending`), mỗi phiếu trả lời 1 lần (`OPEN` → `ANSWERED`), quyền đọc tài liệu kiểm tra tồn tại ít nhất 1 phiếu chưa đóng khớp `assignmentVersion` và `applicationVersion`.
+- **Đường dẫn thay đổi / tạo mới:**
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/ConsultationService.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/WorkflowDbContext.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/Migrations/WorkflowDbContextModelSnapshot.cs`
+  - Tạo mới: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/Migrations/20261201151433_AllowMultipleSpecialistConsultations.cs`
+  - Tạo mới: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/Migrations/20261201151433_AllowMultipleSpecialistConsultations.Designer.cs`
+  - Tạo mới: `docs/sql/workflow-allow-multiple-specialist-consultations.sql`
+  - Sửa: `tests/WardMate.UnitTests/Workflow/ConsultationDecisionTests.cs` (+2 unit tests dùng `InMemory` `WorkflowDbContext` và fake directory/catalog)
+  - Sửa: `docs/system-constraints.md`, `docs/api-guide.md`, `PROGRESS.md`
+- **Endpoints liên quan (giữ nguyên route, bỏ 409 `consultation.already_open`):**
+  - `POST /api/v1/applications/{id}/consultations` (200 `ApplicationConsultation`, status `OPEN`)
+  - `POST /api/v1/applications/{id}/consultations/{id}/dispatch` (200 `ApplicationConsultation`, status `OPEN`)
+  - `POST /api/v1/applications/{id}/consultations/{id}/answer` (200 `ANSWERED`)
+  - `POST /api/v1/applications/{id}/consultations/{id}/close` (200 `CLOSED`)
+  - `GET /api/v1/applications/{id}/consultations/document-access` (200 `{ allowed: true, applicationId, version }`)
+- **Kết quả build & test:**
+  - `dotnet build WardMate.sln -c Release -warnaserror --no-restore --disable-build-servers -m:1`: **0 errors, 0 warnings**
+  - `dotnet test WardMate.sln -c Release --no-build --disable-build-servers -m:1`: **296/296 passed** (0 failed, 0 skipped; +2 test mới ở `ConsultationDecisionTests`, unit level với EF InMemory & fake directory/catalog, không DB/HTTP thật).
+- **Lưu ý triển khai & Frontend:**
+  - Cần chạy `docs/sql/workflow-allow-multiple-specialist-consultations.sql` (hoặc EF migration `AllowMultipleSpecialistConsultations`) trên DB PostgreSQL của Workflow trước hoặc cùng lúc deploy image mới, nếu không DB vẫn chặn bởi unique index cũ.
+  - Không đổi DTO/ProblemDetails ngoài việc `POST .../consultations` và `POST .../dispatch` không còn trả `409 consultation.already_open`.
+
 ## DEPLOY-DOC-1128 — Deploy DocumentForm và ApplicationWorkflow hỗ trợ .doc template lên Azure | 2026-11-28 23:42 (Asia/Saigon)
 
 - **Mục đích:** Đưa tính năng hỗ trợ upload biểu mẫu template định dạng `.doc` (OLE2 binary) lên môi trường Azure Container Apps cho 2 service: `wardmate-documentform` và `wardmate-application-workflow`.
