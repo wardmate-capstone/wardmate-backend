@@ -249,7 +249,7 @@ public sealed class WorkflowDbContext(DbContextOptions<WorkflowDbContext> option
         consultation.Property(x => x.RequestedByName).HasMaxLength(255);
         consultation.Property(x => x.ClosedByName).HasMaxLength(255);
         consultation.HasOne<ApplicationRecord>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Restrict);
-        consultation.HasIndex(x => new { x.ApplicationId, x.SpecialistId }).IsUnique().HasFilter("status <> 'CLOSED'");
+        consultation.HasIndex(x => new { x.ApplicationId, x.SpecialistId });
     }
 }
 public sealed class WorkflowDbContextFactory : IDesignTimeDbContextFactory<WorkflowDbContext>

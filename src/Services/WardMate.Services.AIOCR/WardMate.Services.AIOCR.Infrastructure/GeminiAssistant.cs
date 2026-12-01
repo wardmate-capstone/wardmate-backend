@@ -3,12 +3,13 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using WardMate.Services.AIOCR.Application;
 using WardMate.Services.AIOCR.Domain;
 
 namespace WardMate.Services.AIOCR.Infrastructure;
 
-public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiUsage usage) : ICccdExtractionService, IDocumentPreValidationService, IAssistantModel, IDossierReviewer
+public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiUsage usage, ILogger<GeminiAssistant>? logger = null) : ICccdExtractionService, IDocumentPreValidationService, IAssistantModel, IDossierReviewer
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static async Task<byte[]> ReadBounded(Stream stream, CancellationToken ct)
@@ -163,6 +164,10 @@ public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiU
             throw new AiFailure(503, "ai.not_configured", "Cần cấu hình Gemini:Key và Gemini:Model hợp lệ.");
         await usage.Admit(operation, ct);
         var watch = System.Diagnostics.Stopwatch.StartNew();
+        var totalTimeout = TimeSpan.FromSeconds(Math.Clamp(config.GetValue("Gemini:TotalTimeoutSeconds", 85), 10, 180));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(totalTimeout);
+        var callCt = deadline.Token;
         (int? Prompt, int? Output, int? Total) tokens = default;
         try
         {
@@ -171,24 +176,24 @@ public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiU
             var generation = new Dictionary<string, object> { ["maxOutputTokens"] = AiUsageService.MaxOutputTokens(config) };
             if (schema is not null) { generation["responseMimeType"] = "application/json"; generation["responseJsonSchema"] = schema; }
             request.Content = JsonContent.Create(new { systemInstruction = new { parts = new[] { new { text = instruction } } }, contents, generationConfig = generation });
-            var response = await http.SendAsync(request, ct);
+            var response = await http.SendAsync(request, callCt);
             // One quick retry for a transient provider error; a 429 is never retried here, the caller is told when to retry.
             if ((int)response.StatusCode is 500 or 502 or 503 or 504)
             {
                 response.Dispose();
-                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                await Task.Delay(TimeSpan.FromSeconds(1), callCt);
                 using var again = new HttpRequestMessage(HttpMethod.Post, request.RequestUri);
                 again.Headers.Add("x-goog-api-key", key);
                 again.Content = JsonContent.Create(new { systemInstruction = new { parts = new[] { new { text = instruction } } }, contents, generationConfig = generation });
-                response = await http.SendAsync(again, ct);
+                response = await http.SendAsync(again, callCt);
             }
             using var _ = response;
             if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
                 throw new AiFailure(429, "ai.provider_busy", "AI đang quá tải hoặc hết hạn mức tạm thời. Vui lòng thử lại sau ít phút.")
-                    { RetryAfterSeconds = await RetryAfter(response, ct) };
+                    { RetryAfterSeconds = await RetryAfter(response, callCt) };
             if (!response.IsSuccessStatusCode)
                 throw new AiFailure(503, "ai.provider_unavailable", "AI chưa xử lý được yêu cầu (hạn mức, cấu hình hoặc dịch vụ bận). Thử lại sau.");
-            using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync(callCt));
             tokens = Usage(result.RootElement);
             if (!result.RootElement.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0) throw Invalid();
             var candidate = candidates[0];
@@ -201,6 +206,7 @@ public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiU
                 .Select(p => p.TryGetProperty("text", out var t) ? t.GetString() : ""));
             if (string.IsNullOrWhiteSpace(text) || text.Length > 20000) throw Invalid();
             await usage.Record(new(operation, model, AiOutcomes.Success, null, (int)watch.ElapsedMilliseconds, tokens.Prompt, tokens.Output, tokens.Total), ct);
+            logger?.LogInformation("AI operation {Operation} succeeded in {DurationMs}ms (model={Model}).", operation, watch.ElapsedMilliseconds, model);
             return text;
         }
         catch (Exception error) when (!(error is OperationCanceledException && ct.IsCancellationRequested))
@@ -213,6 +219,7 @@ public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiU
                 _ => "ai.invalid_response"
             };
             await usage.Record(new(operation, model, AiOutcomes.Failed, code, (int)watch.ElapsedMilliseconds, tokens.Prompt, tokens.Output, tokens.Total), ct);
+            logger?.LogWarning("AI operation {Operation} failed with {ErrorCode} in {DurationMs}ms (model={Model}).", operation, code, watch.ElapsedMilliseconds, model);
             throw;
         }
     }

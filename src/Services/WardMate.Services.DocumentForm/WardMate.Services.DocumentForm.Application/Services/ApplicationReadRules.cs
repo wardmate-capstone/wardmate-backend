@@ -17,4 +17,10 @@ public static class ApplicationReadRules
         if (assignedOfficerId == userId) return true;
         return wardRead && status != "DRAFT";
     }
+
+    /// <summary>
+    /// Quyền truy cập tờ khai ở chế độ cán bộ: chỉ cho phép chế độ chỉ đọc (cán bộ cùng phường / chuyên viên tham vấn)
+    /// khi không ghi và thao tác cho phép đọc tham khảo.
+    /// </summary>
+    public static bool AllowOfficerReadFallback(bool write, bool allowReadOnly) => !write && allowReadOnly;
 }

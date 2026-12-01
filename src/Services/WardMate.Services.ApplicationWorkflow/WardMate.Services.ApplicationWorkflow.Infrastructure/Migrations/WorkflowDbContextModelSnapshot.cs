@@ -399,9 +399,7 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure.Migrations
                         .HasFilter("status = 'PENDING_DISPATCH'");
 
                     b.HasIndex("ApplicationId", "SpecialistId")
-                        .IsUnique()
-                        .HasDatabaseName("ix_application_consultations_application_id_specialist_id")
-                        .HasFilter("status <> 'CLOSED'");
+                        .HasDatabaseName("ix_application_consultations_application_id_specialist_id");
 
                     b.ToTable("application_consultations", null, t =>
                         {

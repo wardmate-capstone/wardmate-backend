@@ -36,4 +36,16 @@ public sealed class ApplicationReadRulesTests
     {
         Assert.False(ApplicationReadRules.Allowed(Owner, Owner, "UNDER_REVIEW", Owner, officer: true, wardRead: true));
     }
+
+    [Theory]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    public void Officer_submission_read_fallback_requires_non_write_read_only_path(bool write, bool allowReadOnly, bool expected)
+    {
+        var fallback = ApplicationReadRules.AllowOfficerReadFallback(write, allowReadOnly);
+        Assert.Equal(expected, fallback);
+        Assert.Equal(expected, ApplicationReadRules.Allowed(Owner, Assignee, "UNDER_REVIEW", Other, officer: true, wardRead: fallback));
+    }
 }

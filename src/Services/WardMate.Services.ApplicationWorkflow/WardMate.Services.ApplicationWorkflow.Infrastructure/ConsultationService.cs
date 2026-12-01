@@ -20,7 +20,9 @@ public sealed class ConsultationService(WorkflowDbContext db, IDispatchDirectory
         return WorkflowResult<object>.Ok(new { items = await q.OrderByDescending(x => x.CreatedAtUtc).ThenBy(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize).ToArrayAsync(ct), page, pageSize, total = await q.CountAsync(ct) });
     }
     private Task<ApplicationRecord?> LockedApplication(Guid id, CancellationToken ct) =>
-        db.Applications.FromSqlInterpolated($"SELECT * FROM applications WHERE id = {id} FOR UPDATE").SingleOrDefaultAsync(ct);
+        db.Database.IsRelational()
+            ? db.Applications.FromSqlInterpolated($"SELECT * FROM applications WHERE id = {id} FOR UPDATE").SingleOrDefaultAsync(ct)
+            : db.Applications.SingleOrDefaultAsync(x => x.Id == id, ct);
 
     private Task<int?> LatestVersion(Guid id, CancellationToken ct) =>
         db.Versions.Where(x => x.ApplicationId == id).MaxAsync(x => (int?)x.VersionNumber, ct);
@@ -93,8 +95,6 @@ public sealed class ConsultationService(WorkflowDbContext db, IDispatchDirectory
         var officer = officers.SingleOrDefault(o => o.Id == input.SpecialistId);
         if (officer == null || (await SpecialistReasons(app, officer, category.Value, ct)).Length > 0)
             return Fail<ApplicationConsultation>(422, "specialist_ineligible", "Cán bộ chưa đủ điều kiện tham vấn.");
-        if (await db.Consultations.AnyAsync(c => c.ApplicationId == applicationId && c.SpecialistId == officer.Id && c.Status != "CLOSED", ct))
-            return Fail<ApplicationConsultation>(409, "already_open", "Đã có tham vấn cho cán bộ này.");
         app.CategoryId = category;
         item.SpecialistId = officer.Id;
         item.SpecialistName = officer.FullName;
@@ -133,7 +133,7 @@ public sealed class ConsultationService(WorkflowDbContext db, IDispatchDirectory
         if (!Text(input.Question) || input.SpecialistId == Guid.Empty || input.ExpectedAssignmentVersion < 0) return Fail<ApplicationConsultation>(400, "invalid_input", "Cần cán bộ, revision và câu hỏi tối đa 4000 ký tự.");
         var officers = await directory.Officers(token, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct); await StaffingLocks.Ward(db, actor.WardCode, ct);
-        var app = await db.Applications.FromSqlInterpolated($"SELECT * FROM applications WHERE id = {applicationId} FOR UPDATE").SingleOrDefaultAsync(ct);
+        var app = await LockedApplication(applicationId, ct);
         if (app is null || !Scope(actor, app)) return Fail<ApplicationConsultation>(404, "not_found", "Không tìm thấy hồ sơ trong phạm vi.");
         if (app.Status != "UNDER_REVIEW" || app.AssignedOfficerId is null || app.AssignmentVersion != input.ExpectedAssignmentVersion)
             return Fail<ApplicationConsultation>(409, "application_changed", "Cần hồ sơ đang xử lý và revision phân công mới nhất.");
@@ -145,8 +145,6 @@ public sealed class ConsultationService(WorkflowDbContext db, IDispatchDirectory
             !officer.AssignedCategories.Contains(category.Value) || officer.Permissions?.Contains("workflow.consultation.respond") != true || officer.Id == app.UserId || officer.Id == app.AssignedOfficerId ||
             (await StaffingLocks.Availability(db, officer.Id, app.WardCode, clock.GetUtcNow().UtcDateTime, ct, SkipShiftCheck)).Length > 0)
             return Fail<ApplicationConsultation>(422, "specialist_ineligible", "Cần cán bộ khác đủ quyền, cùng phường/lĩnh vực và có lịch làm, không nghỉ.");
-        if (await db.Consultations.AnyAsync(x => x.ApplicationId == applicationId && x.SpecialistId == input.SpecialistId && x.Status != "CLOSED", ct))
-            return Fail<ApplicationConsultation>(409, "already_open", "Đã có tham vấn chưa đóng cho cán bộ này.");
         var version = await db.Versions.Where(x => x.ApplicationId == applicationId).MaxAsync(x => (int?)x.VersionNumber, ct);
         if (version is null) return Fail<ApplicationConsultation>(409, "snapshot_missing", "Hồ sơ thiếu phiên bản đã nộp.");
         app.CategoryId = category;

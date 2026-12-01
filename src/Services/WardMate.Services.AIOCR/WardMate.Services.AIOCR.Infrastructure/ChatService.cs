@@ -11,8 +11,8 @@ namespace WardMate.Services.AIOCR.Infrastructure;
 public sealed partial class ChatService(ChatDbContext db, IAssistantModel model, IConfiguration config,
     IKnowledgeRetriever retriever, KnowledgeSettings knowledge) : IChatService
 {
-    public const string NoSourceAnswer = "Knowledge Base hiện chưa có thông tin phù hợp để trả lời câu hỏi này. " +
-        "Bạn có thể tra cứu danh mục thủ tục trên WardMate hoặc hỏi trực tiếp cán bộ một cửa tại phường.";
+    public const string NoSourceAnswer = "Mình chưa tìm thấy hướng dẫn phù hợp cho câu hỏi của bạn. " +
+        "Bạn có thể tra cứu trong danh mục Thủ tục hành chính trên WardMate hoặc hỏi Bộ phận Một cửa của phường/xã bạn đã chọn.";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private void Configured()
