@@ -23,14 +23,7 @@ public sealed class ApplicationAccess(HttpClient http, IConfiguration config, IH
         {
             // DOC-READ-WARD-01: chỉ đọc — cán bộ cùng phường (Workflow đã giới hạn phường) xem được hồ sơ đã gửi kể cả khi chưa thụ lý.
             var officerResult = await Check(applicationId, checklistId, false, ct, officer: true, requireReady: requireReady, wardRead: true);
-            if (officerResult is null) return null;
-            if (officerResult.StatusCode is 404 or 403)
-            {
-                var root = config["Services:ApplicationWorkflow:BaseUrl"];
-                if (Uri.TryCreate(root, UriKind.Absolute, out var baseUri) && await CheckConsultationAccess(applicationId, baseUri, ct))
-                    return null;
-            }
-            return officerResult;
+            return await AllowConsultationFallback(applicationId, officerResult, ct);
         }
         return result;
     }
@@ -42,9 +35,16 @@ public sealed class ApplicationAccess(HttpClient http, IConfiguration config, IH
     public async Task<ObjectResult?> Officer(Guid applicationId, CancellationToken ct)
     {
         var result = await Check(applicationId, null, false, ct, officer: true);
-        if (result?.StatusCode is not (404 or 403)) return result;
+        return await AllowConsultationFallback(applicationId, result, ct);
+    }
+
+    private async Task<ObjectResult?> AllowConsultationFallback(Guid applicationId, ObjectResult? error, CancellationToken ct)
+    {
+        if (error?.StatusCode is not (404 or 403)) return error;
         var root = config["Services:ApplicationWorkflow:BaseUrl"];
-        return Uri.TryCreate(root, UriKind.Absolute, out var baseUri) && await CheckConsultationAccess(applicationId, baseUri, ct) ? null : result;
+        return Uri.TryCreate(root, UriKind.Absolute, out var baseUri) && await CheckConsultationAccess(applicationId, baseUri, ct)
+            ? null
+            : error;
     }
 
     private async Task<bool> CheckConsultationAccess(Guid applicationId, Uri baseUri, CancellationToken ct)
@@ -182,13 +182,15 @@ public sealed class ApplicationAccess(HttpClient http, IConfiguration config, IH
             : await Read(d.ApplicationId, null, ct, requireReady: true);
     }
 
-    public async Task<(Guid ApplicationId, ObjectResult? Error)> OfficerSubmission(Guid id, bool write, CancellationToken ct)
+    public async Task<(Guid ApplicationId, ObjectResult? Error)> OfficerSubmission(Guid id, bool write, CancellationToken ct, bool allowReadOnly = false)
     {
         var s = await db.UserSubmissions.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
         if (s is null) return (default, Problem(404, "document.not_found", "Không tìm thấy đơn."));
         if (s.ApplicationId is not Guid applicationId || s.ChecklistId is null)
             return (default, Problem(409, "document.legacy_unlinked", "Đơn chưa liên kết hồ sơ Workflow."));
-        return (applicationId, await Check(applicationId, s.ChecklistId, write, ct, s.TemplateId, officer: true));
+        var wardRead = WardMate.Services.DocumentForm.Application.Services.ApplicationReadRules.AllowOfficerReadFallback(write, allowReadOnly);
+        var error = await Check(applicationId, s.ChecklistId, write, ct, s.TemplateId, officer: true, wardRead: wardRead);
+        return (applicationId, wardRead ? await AllowConsultationFallback(applicationId, error, ct) : error);
     }
 
     public async Task<ObjectResult?> Decide(Guid id, bool confirmReadiness, string? reason, CancellationToken ct)

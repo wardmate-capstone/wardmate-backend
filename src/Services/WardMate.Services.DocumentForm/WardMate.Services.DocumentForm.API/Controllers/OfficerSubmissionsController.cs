@@ -156,7 +156,7 @@ public sealed class OfficerSubmissionsController : ControllerBase
         if (!IsOfficer)
             return Forbid();
 
-        var access = await _access.OfficerSubmission(submissionId, false, cancellationToken);
+        var access = await _access.OfficerSubmission(submissionId, false, cancellationToken, allowReadOnly: true);
         if (access.Error is not null) return access.Error;
         var result = await _mediator.Send(
             new WardMate.Services.DocumentForm.Application.Queries.DownloadSubmissionDocxQuery(
