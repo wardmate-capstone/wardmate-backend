@@ -60,13 +60,16 @@ public sealed class UserDirectory(IamDbContext db, ManagementScope scope, IRbacS
             System.Text.Json.JsonSerializer.Serialize(new { before, after }));
         await db.SaveChangesAsync(ct); return Result<bool>.Success(true);
     }, ct);
+    public static string DisplayNameOf(string? fullName, string username) =>
+        !string.IsNullOrWhiteSpace(fullName) ? fullName.Trim() : username;
+
     public async Task<AccessContextDto?> Access(Guid userId, CancellationToken ct)
     {
         var user = await db.Users.AsNoTracking().Include(x => x.Profile).Include(x => x.Ward).Include(x => x.UserRoles)
             .ThenInclude(x => x.Role).ThenInclude(x => x.RolePermissions).ThenInclude(x => x.Permission)
             .SingleOrDefaultAsync(x => x.Id == userId && x.IsActive, ct);
         return user is null ? null : new(user.Id, user.Ward?.Code, user.UserRoles.Select(x => x.Role.RoleName).Distinct().ToArray(),
-            user.UserRoles.SelectMany(x => x.Role.RolePermissions).Select(x => x.Permission.PermissionCode).Distinct().ToArray(), user.AssignedCategories, user.Profile?.FullName);
+            user.UserRoles.SelectMany(x => x.Role.RolePermissions).Select(x => x.Permission.PermissionCode).Distinct().ToArray(), user.AssignedCategories, DisplayNameOf(user.Profile?.FullName, user.Username));
     }
     public async Task<AssignmentOfficerDto?> AssignmentOfficer(Guid actor, Guid id, CancellationToken ct)
     {
