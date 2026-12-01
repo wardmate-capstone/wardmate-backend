@@ -3,6 +3,38 @@
 
 # WardMate — Nhật ký phát triển
 
+## PROD-RUNBOOK-1201 — Xử lý 4 mục bàn giao production (Email OTP, CCCD OCR, Chatbot NoSourceAnswer, Lịch ngày nghỉ) | 2026-12-01 23:12 (Asia/Saigon)
+
+- **Nguồn:** `C:\Users\DELL\Downloads\runbook-otp-cccd-production.md`.
+- **Chi tiết xử lý từng mục:**
+  1. **Trợ lý Một cửa (`ChatService.NoSourceAnswer`):** bỏ thuật ngữ `"Knowledge Base"`, cập nhật thành `"Mình chưa tìm thấy hướng dẫn phù hợp cho câu hỏi của bạn. Bạn có thể tra cứu trong danh mục Thủ tục hành chính trên WardMate hoặc hỏi Bộ phận Một cửa của phường/xã bạn đã chọn."`.
+  2. **Quét CCCD (`POST /api/v1/ai-ocr/cccd/extract`):**
+     - Rà soát phát hiện nguyên nhân dừng 15s nằm ở phía FE (`wardmate-frontend/src/lib/api/createJwtClient.ts` đặt mặc định `15000ms`, `aiOcr.ts` hàm `cccdExtract` chưa truyền `timeout` riêng như `chat`/`dossierAssist`).
+     - Phía BE (`GeminiAssistant.Generate`): bổ sung deadline tổng có cấu hình `Gemini:TotalTimeoutSeconds` (mặc định `85s`, kẹp `10–180s`, ngắn hơn `ActivityTimeout` 100s của YARP để luôn kịp trả `504 ai.timeout`) và log cấu trúc thời gian/mã lỗi qua `ILogger<GeminiAssistant>` (không log ảnh/PII/API key).
+  3. **Lịch ngày nghỉ (`createdByName` / `cancelledByName`):**
+     - `IAM` `UserDirectory.Access` (`DisplayNameOf`): cắt khoảng trắng `UserProfile.FullName` và fallback sang `User.Username` khi tài khoản (ví dụ `IT_ADMIN`/`MANAGER` seed) chưa có `UserProfile` hoặc `FullName` rỗng, tránh trả `FullName = null`.
+     - `Workflow` `CalendarClosureService`: chuẩn hóa `ActorName` (trim chuỗi, rỗng → `null`) và hỗ trợ `IsRelational()` trong `CalendarLocks` / `Reschedule` để chạy được unit test InMemory.
+     - Tạo script SQL 2 bước idempotent `docs/sql/workflow-calendar-closure-name-backfill.sql` để điền bù `created_by_name`, `cancelled_by_name` và `ward_name` cho các bản ghi cũ còn `NULL`/rỗng.
+  4. **Email OTP (`503 iam.email_unavailable`):**
+     - Đã rà soát `PasswordOtpService.cs`, `IamEmailSender.cs` và `docker/docker-compose.yml`: không phải lỗi code; do môi trường production (`wardmate-iam` trên Azure Container Apps) chưa cấu hình `Email__Enabled=true` và bộ `Email__Host`/`Port`/`From`/`Username`/`Password`. Cần cấu hình vận hành trên Azure (không commit secret).
+- **Đường dẫn thay đổi / tạo mới:**
+  - Sửa: `src/Services/WardMate.Services.AIOCR/WardMate.Services.AIOCR.Infrastructure/ChatService.cs`
+  - Sửa: `src/Services/WardMate.Services.AIOCR/WardMate.Services.AIOCR.Infrastructure/GeminiAssistant.cs`
+  - Sửa: `src/Services/WardMate.Services.IAM/WardMate.Services.IAM.Infrastructure/Persistence/UserDirectory.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/CalendarClosureService.cs`
+  - Tạo mới: `docs/sql/workflow-calendar-closure-name-backfill.sql`
+  - Sửa: `tests/WardMate.UnitTests/Aiocr/ChatQualityTests.cs` (+1 test)
+  - Tạo mới: `tests/WardMate.UnitTests/Iam/AccessContextDisplayNameTests.cs` (+5 theory cases)
+  - Tạo mới: `tests/WardMate.UnitTests/Workflow/CalendarClosureNameTests.cs` (+1 test)
+  - Sửa: `docs/api-guide.md`, `docs/system-constraints.md`, `PROGRESS.md`
+- **Kết quả build & test:**
+  - `dotnet build WardMate.sln -c Release -warnaserror --no-restore --disable-build-servers -m:1`: **0 errors, 0 warnings**
+  - `dotnet test WardMate.sln -c Release --no-build --disable-build-servers -m:1`: **307/307 passed** (0 failed, 0 skipped; unit level, dùng InMemory DB và fake dependencies, chưa gọi Gemini/SMTP/Azure thật).
+- **Còn lại / cần phối hợp:**
+  - Cấu hình `Email__Enabled=true` + SMTP credentials cho `wardmate-iam` trên Azure Container Apps và đo latency thực tế `cccd/extract`.
+  - FE bổ sung `timeout` (đề xuất `75000`–`95000` ms) cho `cccdExtract` trong `src/lib/api/aiOcr.ts`.
+  - Vận hành chạy `docs/sql/workflow-calendar-closure-name-backfill.sql` (IAM → Workflow) nếu cần bù tên cho các ngày nghỉ cũ.
+
 ## DOC-CONSULT-READ-01 — Mở quyền chỉ đọc tải tờ khai DOCX cho chuyên viên tham vấn và cán bộ cùng phường | 2026-12-01 22:43 (Asia/Saigon)
 
 - **Mục đích:** Khắc phục lỗi 403 `document.application_forbidden` khi chuyên viên tham vấn (hoặc cán bộ cùng phường xem hồ sơ chỉ đọc theo `DOC-READ-WARD-01`) bấm tải tờ khai Word qua `GET /api/v1/officer/submissions/{submissionId}/download-docx` trong luồng tham vấn chuyên môn.
