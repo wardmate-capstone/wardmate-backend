@@ -6,8 +6,10 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure;
 internal static class CalendarLocks
 {
     // Always before application row locks. Shared submit/resubmit; exclusive calendar writes.
-    public static Task Read(WorkflowDbContext db, CancellationToken ct) => db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock_shared(1464680778)", ct);
-    public static Task Write(WorkflowDbContext db, CancellationToken ct) => db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(1464680778)", ct);
+    public static Task Read(WorkflowDbContext db, CancellationToken ct) =>
+        db.Database.IsRelational() ? db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock_shared(1464680778)", ct) : Task.CompletedTask;
+    public static Task Write(WorkflowDbContext db, CancellationToken ct) =>
+        db.Database.IsRelational() ? db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(1464680778)", ct) : Task.CompletedTask;
     public static async Task Load(WorkflowDbContext db, ApplicationRecord a, CancellationToken ct) =>
         a.CalendarClosures = (await db.CalendarClosures.AsNoTracking().Where(x => x.CancelledAtUtc == null && (x.WardCode == null || x.WardCode == a.WardCode)).ToArrayAsync(ct)).Select(x => x.Interval()).ToArray();
 }
@@ -16,6 +18,7 @@ public sealed class CalendarClosureService(WorkflowDbContext db, IWorkflowDirect
     private static WorkflowResult<T> Fail<T>(int status,string code,string text) => WorkflowResult<T>.Fail(status,"staffing."+code,text);
     private static bool Ward(CalendarActor a) => !string.IsNullOrWhiteSpace(a.WardCode);
     private static bool Reason(string? s) => !string.IsNullOrWhiteSpace(s) && s.Trim().Length <= 500;
+    private static string? ActorName(CalendarActor a) => string.IsNullOrWhiteSpace(a.FullName) ? null : a.FullName.Trim();
     public async Task<WorkflowResult<ClosureDto[]>> List(CalendarActor a, DateOnly from, DateOnly to, CancellationToken ct)
     {
         if (!a.CanManageNational && !(a.CanReadWard && Ward(a))) return Fail<ClosureDto[]>(403,"forbidden","Không có quyền xem lịch.");
@@ -42,7 +45,7 @@ public sealed class CalendarClosureService(WorkflowDbContext db, IWorkflowDirect
         if (await db.CalendarClosures.AnyAsync(x=>x.WardCode==ward && x.ClosureDate==input.Date && x.CancelledAtUtc==null,ct))
             return Fail<ClosureChange>(409,"closure_exists","Đã có ngày đóng cửa đang hiệu lực.");
         var old = await db.CalendarClosures.AsNoTracking().Where(x=>x.CancelledAtUtc==null).ToArrayAsync(ct);
-        var row = new CalendarClosure { WardCode=ward, ClosureDate=input.Date, Reason=input.Reason.Trim(), CreatedBy=a.Id, CreatedByName=a.FullName, WardName=wardName, CreatedAtUtc=now,
+        var row = new CalendarClosure { WardCode=ward, ClosureDate=input.Date, Reason=input.Reason.Trim(), CreatedBy=a.Id, CreatedByName=ActorName(a), WardName=wardName, CreatedAtUtc=now,
             EffectiveFromUtc=input.Date==today ? now : DateTime.SpecifyKind(input.Date.ToDateTime(TimeOnly.MinValue).AddHours(-7),DateTimeKind.Utc) };
         db.CalendarClosures.Add(row);
         var count = await Reschedule(a,row,old,old.Append(row).ToArray(),now,false,ct);
@@ -63,16 +66,21 @@ public sealed class CalendarClosureService(WorkflowDbContext db, IWorkflowDirect
         if (row.ClosureDate <= DateOnly.FromDateTime(now.AddHours(7))) return Fail<ClosureChange>(409,"closure_started","Chỉ hủy được ngày chưa bắt đầu.");
         var old = await db.CalendarClosures.AsNoTracking().Where(x=>x.CancelledAtUtc==null).ToArrayAsync(ct);
         var count = await Reschedule(a,row,old,old.Where(x=>x.Id!=id).ToArray(),now,true,ct);
-        row.CancelledBy=a.Id; row.CancelledByName=a.FullName; row.CancelledAtUtc=now; row.CancellationReason=input.Reason.Trim();
+        row.CancelledBy=a.Id; row.CancelledByName=ActorName(a); row.CancelledAtUtc=now; row.CancellationReason=input.Reason.Trim();
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return WorkflowResult<ClosureChange>.Ok(new(ClosureDto.From(row),count));
     }
     private async Task<int> Reschedule(CalendarActor actor, CalendarClosure closure, CalendarClosure[] before, CalendarClosure[] after, DateTime now, bool cancel, CancellationToken ct)
     {
         // Exclusive calendar lock serializes writes and prevents submit/resubmit reading stale calendars.
-        var rows = closure.WardCode is null
-            ? await db.Applications.FromSqlRaw("SELECT * FROM applications WHERE deadline_status = 'KNOWN' AND due_at_utc IS NOT NULL AND documents_ready_at IS NULL AND status IN ('SUBMITTED','UNDER_REVIEW','NEED_REVISION') ORDER BY id FOR UPDATE").ToArrayAsync(ct)
-            : await db.Applications.FromSqlInterpolated($"SELECT * FROM applications WHERE ward_code={closure.WardCode} AND deadline_status = 'KNOWN' AND due_at_utc IS NOT NULL AND documents_ready_at IS NULL AND status IN ('SUBMITTED','UNDER_REVIEW','NEED_REVISION') ORDER BY id FOR UPDATE").ToArrayAsync(ct);
+        var query = closure.WardCode is null
+            ? (db.Database.IsRelational()
+                ? db.Applications.FromSqlRaw("SELECT * FROM applications WHERE deadline_status = 'KNOWN' AND due_at_utc IS NOT NULL AND documents_ready_at IS NULL AND status IN ('SUBMITTED','UNDER_REVIEW','NEED_REVISION') ORDER BY id FOR UPDATE")
+                : db.Applications.Where(a => a.DeadlineStatus == "KNOWN" && a.DueAtUtc != null && a.DocumentsReadyAt == null && (a.Status == "SUBMITTED" || a.Status == "UNDER_REVIEW" || a.Status == "NEED_REVISION")).OrderBy(a => a.Id))
+            : (db.Database.IsRelational()
+                ? db.Applications.FromSqlInterpolated($"SELECT * FROM applications WHERE ward_code={closure.WardCode} AND deadline_status = 'KNOWN' AND due_at_utc IS NOT NULL AND documents_ready_at IS NULL AND status IN ('SUBMITTED','UNDER_REVIEW','NEED_REVISION') ORDER BY id FOR UPDATE")
+                : db.Applications.Where(a => a.WardCode == closure.WardCode && a.DeadlineStatus == "KNOWN" && a.DueAtUtc != null && a.DocumentsReadyAt == null && (a.Status == "SUBMITTED" || a.Status == "UNDER_REVIEW" || a.Status == "NEED_REVISION")).OrderBy(a => a.Id));
+        var rows = await query.ToArrayAsync(ct);
         var count=0;
         foreach(var app in rows)
         {
