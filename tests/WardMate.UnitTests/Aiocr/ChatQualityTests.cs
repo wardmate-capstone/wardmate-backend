@@ -53,4 +53,13 @@ public sealed class ChatQualityTests
         Assert.Equal("image/webp", GeminiAssistant.MobileImageMime([.. "RIFF"u8.ToArray(), 0, 0, 0, 0, .. "WEBP"u8.ToArray()]));
         Assert.Null(GeminiAssistant.MobileImageMime(Ftyp("isom")));
     }
+
+    [Fact]
+    public void No_source_answer_uses_user_friendly_vietnamese_without_internal_terms()
+    {
+        Assert.Equal(
+            "Mình chưa tìm thấy hướng dẫn phù hợp cho câu hỏi của bạn. Bạn có thể tra cứu trong danh mục Thủ tục hành chính trên WardMate hoặc hỏi Bộ phận Một cửa của phường/xã bạn đã chọn.",
+            ChatService.NoSourceAnswer);
+        Assert.DoesNotContain("Knowledge Base", ChatService.NoSourceAnswer, StringComparison.OrdinalIgnoreCase);
+    }
 }
