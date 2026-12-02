@@ -5975,3 +5975,12 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Docs:** `docs/system-constraints.md` AI-TIMEOUT-01 (+ sửa câu 85 giây ở CHAT-QUALITY-01); `docs/api-guide.md` mục Thời gian chờ AI.
 - **Triển khai:** deploy AIOCR và Gateway. Nếu AIOCR trên Azure có env `Gemini__TotalTimeoutSeconds` thì đặt 150 hoặc xóa. Ingress ACA ~240 giây, không sửa.
 - **Kiểm sau deploy:** câu hỏi dài vẫn có trả lời khi quá 100 giây; Gemini treo → `504 ai.timeout` khoảng giây 150; log gateway không còn `RequestTimedOut`/`ActivityTimeout` trên route `ai-*`.
+
+## DEPLOY-1202b — AI-TIMEOUT-1202 lên Azure (AIOCR, Gateway) — 2026-12-02 (UTC+07)
+
+- **Git:** chủ dự án duyệt "Push và deploy"; push `kha` `7f47d38..6711a08` (11 commit: 6 AI-TIMEOUT + 5 docs SMTP/FE handoff, không force).
+- **Cấu hình:** AIOCR không có env `Gemini__TotalTimeoutSeconds` → dùng mặc định mới 150s; không đổi env.
+- **AIOCR:** tag `aitimeout-20261202-01`, `sha256:7a51c73e27cde5a1fa308dad7c1940442b87e118ba224c78ce0923d276a72788`; health trước/sau 200, `Succeeded`. Rollback `wardmate-aiocr@sha256:f7d40b63af889ab62c7771f4f4ef5259eff9143317aeaf9a85820f22048a52ad` (`kbreact-20261202-01`).
+- **Gateway:** tag `aitimeout-20261202-01`, `sha256:1681a6089ba69d0e94c9d6114b6b8a40f041ad7e2981e00c46508c3ba0e97ac2`; `/health` trước/sau 200, `Succeeded`. Rollback `wardmate-gateway:rebuild-20261120`. Route qua Gateway: `/api/v1/procedures` 200, `system/app-config` 200; rbac, analytics, ai/knowledge, manager, applications không token 401.
+- **Chatbot sau deploy:** 3 lần thử đều lỗi do Gemini: `ai_request_logs` có 2 lần `ai.provider_unavailable` (~3,5s) và 1 lần `ai.timeout` đúng 150.001 ms (trả 504 `ai.timeout` — khớp thiết kế); lần thử lại log HttpClient Gemini trả **HTTP 503** sau ~4s (model `gemini-3.1-flash-lite`). Embedding vẫn thành công. Lỗi phía Google (quá tải/không sẵn sàng), không phải do image mới; không rollback. Cần thử lại chatbot khi Gemini ổn định.
+- `main`/`deploy` chưa đồng bộ (lệch kha từ PR #10).
