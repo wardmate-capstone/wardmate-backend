@@ -5929,3 +5929,11 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
     3. Thêm env `Email__Password` tham chiếu secret, rồi Save/Create.
     4. Kiểm `/api/iam/health/ready`, OTP 202, `verify-and-change` 200, OTP cũ bị từ chối.
   - Không ghi giá trị secret vào tài liệu.
+
+## DEPLOY-1202a — KB-REACTIVATE-1202 lên Azure (AIOCR) — 2026-12-02 (UTC+07)
+
+- **Git:** chủ dự án duyệt "Push và deploy". Local rebase 8 commit lên 21 commit mới trên `origin/kha` (PROD-RUNBOOK-1201, tham vấn nhiều chuyên viên); xung đột `docs/system-constraints.md` giữ cả hai phía. Build Release `-warnaserror -m:1` 0/0, `dotnet test` 313/313 sau gộp. Push `kha` `349263d..e7b31ed` (không force).
+- **SQL:** `docs/sql/aiocr-knowledge-inactive-reason.sql` trên DB AIOCR (lịch sử migration `migration_id`/`product_version`, khớp script): thêm `knowledge_documents.inactive_reason`; 1 nguồn PROCEDURE đang ngừng → `PROCEDURE_UNPUBLISHED`; 7 nguồn đang dùng giữ null.
+- **AIOCR:** tag `kbreact-20261202-01`, `wardmate-aiocr@sha256:f7d40b63af889ab62c7771f4f4ef5259eff9143317aeaf9a85820f22048a52ad`; health trước 200, update `Succeeded`, health sau 200; `Knowledge__EmbeddingEnabled`/`Knowledge__RagEnabled` vẫn `true`. Image gồm cả 2 thay đổi AIOCR PROD-RUNBOOK-1201 (`Gemini:TotalTimeoutSeconds` mặc định 85, câu NoSourceAnswer mới). Rollback `acrwardmate6ll4.azurecr.io/wardmate-aiocr@sha256:30b3facc7775975bc1334fdfee8604b570c7fb990e00221bf10e424b2f7cd247` (bản đang chạy trước đó, do phiên khác deploy).
+- **Kiểm:** `GET /api/v1/ai/knowledge/documents?sourceType=PROCEDURE` không token → 401 (route có). Chưa gọi có token để xem `inactiveReason`, chưa thử Đồng bộ 1.001612 (không dùng tài khoản thật).
+- **Chưa làm:** SMTP OTP IAM (chủ dự án tự thêm secret trên Portal). `main` (merge commit `01a3c58`) và `deploy` (`a507c76`) không fast-forward được với `kha` — chưa đụng tới.
