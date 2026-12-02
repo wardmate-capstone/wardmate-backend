@@ -12,6 +12,16 @@ namespace WardMate.Services.AIOCR.Infrastructure;
 public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiUsage usage, ILogger<GeminiAssistant>? logger = null) : ICccdExtractionService, IDocumentPreValidationService, IAssistantModel, IDossierReviewer
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    // AI-TIMEOUT-01: ngưỡng trong < ngưỡng ngoài để BE trả 504 ai.timeout rõ ràng trước khi bị cắt:
+    // deadline Gemini 150s < HttpClient 160s < YARP ai-ocr 170s < FE 180s < ingress ACA ~240s.
+    public const int DefaultTotalTimeoutSeconds = 150;
+    public const int MaxTotalTimeoutSeconds = 155;
+    public const int HttpClientTimeoutSeconds = 160;
+
+    /// <summary>`Gemini:TotalTimeoutSeconds` (mặc định 150), kẹp 10–155 để luôn nhỏ hơn timeout HttpClient.</summary>
+    public static int TotalTimeoutSeconds(IConfiguration config) =>
+        Math.Clamp(config.GetValue("Gemini:TotalTimeoutSeconds", DefaultTotalTimeoutSeconds), 10, MaxTotalTimeoutSeconds);
     public static async Task<byte[]> ReadBounded(Stream stream, CancellationToken ct)
     {
         using var output = new MemoryStream();
@@ -164,7 +174,7 @@ public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiU
             throw new AiFailure(503, "ai.not_configured", "Cần cấu hình Gemini:Key và Gemini:Model hợp lệ.");
         await usage.Admit(operation, ct);
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var totalTimeout = TimeSpan.FromSeconds(Math.Clamp(config.GetValue("Gemini:TotalTimeoutSeconds", 85), 10, 180));
+        var totalTimeout = TimeSpan.FromSeconds(TotalTimeoutSeconds(config));
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(totalTimeout);
         var callCt = deadline.Token;
