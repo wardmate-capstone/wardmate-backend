@@ -8,6 +8,30 @@ public static class KnowledgeSourceTypes
     public const string PdfFile = "PDF_FILE";
 }
 
+/// <summary>KB-STALE-02: vì sao nguồn đang ngừng dùng; null khi đang dùng.</summary>
+public static class KnowledgeInactiveReasons
+{
+    /// <summary>Hệ thống tự tắt vì thủ tục không còn công khai (KB-STALE-01); Đồng bộ bật lại khi thủ tục công khai lại.</summary>
+    public const string ProcedureUnpublished = "PROCEDURE_UNPUBLISHED";
+    /// <summary>Quản lý thủ tục tự tắt; chỉ bật lại bằng thao tác "Dùng lại".</summary>
+    public const string Manual = "MANUAL";
+
+    /// <summary>Bật lại nguồn thủ tục bị hệ thống tắt khi Catalog xác nhận thủ tục đang công khai. Không đụng tới chunk/embedding.</summary>
+    public static bool ReactivateIfPublishedAgain(KnowledgeDocument doc)
+    {
+        if (doc.IsActive || doc.SourceType != KnowledgeSourceTypes.Procedure || doc.InactiveReason != ProcedureUnpublished) return false;
+        doc.IsActive = true;
+        doc.InactiveReason = null;
+        return true;
+    }
+
+    public static void Deactivate(KnowledgeDocument doc, string reason)
+    {
+        doc.IsActive = false;
+        doc.InactiveReason = reason;
+    }
+}
+
 public static class KnowledgeStatuses
 {
     public const string Chunked = "CHUNKED";                  // chunks exist, embeddings pending
@@ -27,6 +51,8 @@ public sealed class KnowledgeDocument
     public string ContentSha256 { get; set; } = "";
     public string Status { get; set; } = KnowledgeStatuses.Chunked;
     public bool IsActive { get; set; } = true;
+    /// <summary>KB-STALE-02: <see cref="KnowledgeInactiveReasons"/>; null khi đang dùng.</summary>
+    public string? InactiveReason { get; set; }
     public int ChunkCount { get; set; }
     public string ChunkingVersion { get; set; } = "";
     public Guid CreatedBy { get; set; }
