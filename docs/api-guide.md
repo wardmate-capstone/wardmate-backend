@@ -5305,3 +5305,12 @@ Cách FE đánh dấu giữa lần gửi A và B theo từng mục: tệp có �
 **Đếm giấy tờ bắt buộc lệch giữa công dân và cán bộ (M-05).** Hai vai trò nhận cùng `checklists` và cùng `contents` từ API. FE phải đếm giống nhau ở hai màn: tử số = số mục `isRequired = true` có ít nhất một đơn hoặc giấy tờ trong `contents` (theo `checklistId`), mẫu số = số mục `isRequired = true` trong `checklists`.
 
 **Triển khai (theo thứ tự):** chạy `docs/sql/iam-role-descriptions-vi.sql`, `docs/sql/documentform-qr-application-code.sql`, `docs/sql/workflow-application-case-name.sql`, `docs/sql/analytics-officially-received-metric.sql` trên DB tương ứng; rồi deploy IAM, Catalog, DocumentForm, Workflow, AnalyticsSystem. Thiếu cột thì dịch vụ mới trả 500 khi đọc bảng. Cấu hình mới (tùy chọn, có mặc định): `Analytics:IntradayCron`, `SystemHealth:RetryTimeoutSeconds`.
+
+## Thời gian chờ AI — 02/12/2026 (AI-TIMEOUT-01)
+
+Áp dụng cho `POST /api/v1/ai/chat/completions`, `POST /api/v1/ai-ocr/cccd/extract`, `POST /api/v1/ai-ocr/documents/verify`, `POST /api/v1/ai-ocr/applications/{id}/dossier-assist`. Request/response không đổi.
+
+- **BE chờ Gemini tối đa 150 giây** (trước đây 85 giây). Quá hạn thì trả `504` với `code = ai.timeout`, thường khoảng giây 150. Gateway (`ai-ocr`) chờ 170 giây, nên request dài hơn 100 giây không còn bị gateway cắt.
+- **FE đặt timeout client 180 giây** cho chat, CCCD, dossier-assist; 90 giây cho `documents/verify` là đủ, vì kiểm tra giấy tờ thường nhanh hơn, nhưng nếu muốn tránh hủy sớm thì dùng 180 giây như các API khác.
+- Khi nhận `504 ai.timeout`, FE hiện "Trợ lý phản hồi quá lâu, vui lòng thử lại". Lượt gọi vẫn được tính vào hạn mức AI.
+- Vận hành: nếu Container App AIOCR có đặt `Gemini__TotalTimeoutSeconds` thì đặt 150 hoặc xóa biến để dùng mặc định; giá trị trên 155 bị kẹp về 155.
