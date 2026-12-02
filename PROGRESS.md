@@ -5962,3 +5962,16 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
   - Nút "Dùng lại" cho nguồn `inactiveReason = MANUAL`, nhãn "Theo thủ tục" cho `PROCEDURE_UNPUBLISHED`, kết quả đồng bộ `REACTIVATED`/`reactivated` (KB-STALE-02).
 - **Không đổi code/API.**
 - **Không làm:** API kiểm mã OTP riêng (chủ dự án quyết chưa cần).
+
+## AI-TIMEOUT-1202 — Tăng thời gian chờ AI — 2026-12-02 (UTC+07)
+
+- **Yêu cầu chủ dự án:** người dùng hay gặp `ai.timeout` 504 khi chat, đọc CCCD, kiểm tra giấy tờ. FE đã tăng timeout client lên 180 giây (`documents/verify` 90 giây); BE nâng các ngưỡng theo thứ tự Gemini 150 < HttpClient 160 < YARP 170 < FE 180.
+- **Đã làm:**
+  - `AIOCR Infrastructure/GeminiAssistant.cs`: hằng `DefaultTotalTimeoutSeconds = 150`, `MaxTotalTimeoutSeconds = 155`, `HttpClientTimeoutSeconds = 160`; `TotalTimeoutSeconds(config)` (trước đây mặc định 85, giới hạn 10–180).
+  - `AIOCR API/AssistantRegistration.cs`: HttpClient Gemini và `DossierSource` 90 → 160 giây.
+  - `Gateways/WardMate.YarpGateway/appsettings.json` và `appsettings.Production.json`: cluster `ai-ocr` có `HttpRequest.ActivityTimeout = 00:02:50` (trước đây mặc định YARP 100 giây).
+  - Test `tests/WardMate.UnitTests/Aiocr/AiTimeoutTests.cs` (6): mặc định/kẹp deadline; gateway > HttpClient và < FE (đọc cả 2 file cấu hình gateway).
+- **Kiểm tra:** build Release `-warnaserror -m:1` 0/0; `dotnet test` 319/319. Chưa thử request thật quá 100 giây.
+- **Docs:** `docs/system-constraints.md` AI-TIMEOUT-01 (+ sửa câu 85 giây ở CHAT-QUALITY-01); `docs/api-guide.md` mục Thời gian chờ AI.
+- **Triển khai:** deploy AIOCR và Gateway. Nếu AIOCR trên Azure có env `Gemini__TotalTimeoutSeconds` thì đặt 150 hoặc xóa. Ingress ACA ~240 giây, không sửa.
+- **Kiểm sau deploy:** câu hỏi dài vẫn có trả lời khi quá 100 giây; Gemini treo → `504 ai.timeout` khoảng giây 150; log gateway không còn `RequestTimedOut`/`ActivityTimeout` trên route `ai-*`.
