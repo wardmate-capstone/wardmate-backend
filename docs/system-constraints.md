@@ -1519,3 +1519,13 @@ Nguồn: ApplicationConsultation.cs, ConsultationService.cs, DispatchService.cs,
 - Lịch sử: 2026-11-28 (FIX-FULLTEST-1128) thêm WF-CASE-02, DOC-QR-08, DOC-ERR-VI-01, ANA-08b, ANA-10, ANA-11, HEALTH-02, CAT-SORT-01, IAM-ROLE-DESC-01, NOTIFY-TEXT-02. Build 0/0, test 285/285; chưa chạy SQL, chưa deploy IAM/Catalog/Workflow/DocumentForm/Analytics.
 - Lịch sử: 2026-12-01 (DOC-CONSULT-READ-01) mở quyền chỉ đọc cho `GET /api/v1/officer/submissions/{submissionId}/download-docx` qua `DOC-READ-WARD-01` và `CheckConsultationAccess` (giữ nguyên chặn ghi `annotate-docx` và `Decide`); Build 0/0, test 300/300; chưa deploy DocumentForm.
 - Lịch sử: 2026-12-01 (PROD-RUNBOOK-1201) cập nhật `ChatService.NoSourceAnswer`, thêm `Gemini:TotalTimeoutSeconds` (85s) + log duration/error ở `GeminiAssistant`, fallback `Username` ở `UserDirectory.DisplayNameOf`, chuẩn hóa `ActorName` và script `docs/sql/workflow-calendar-closure-name-backfill.sql` ở `CalendarClosureService`; Build 0/0, test 307/307; chưa cấu hình SMTP IAM Azure, chưa sửa timeout `cccdExtract` bên FE, chưa deploy AIOCR/IAM/Workflow.
+
+## Bật lại nguồn AI theo thủ tục (KB-REACTIVATE-1202, 02/12/2026)
+
+- **KB-STALE-02 — Đồng bộ bật lại nguồn bị tắt vì thủ tục bị ẩn.** Bổ sung KB-STALE-01 (không đổi KB-STALE-01). Tài liệu tri thức lưu lý do ngừng dùng `inactive_reason`: `PROCEDURE_UNPUBLISHED` (đồng bộ hoặc tác vụ KB-STALE-01 tắt vì Catalog xác nhận thủ tục không còn công khai) hoặc `MANUAL` (Quản lý thủ tục tắt bằng `POST /documents/{id}/activation`); null khi đang dùng.
+  - Khi Quản lý thủ tục bấm Đồng bộ (một thủ tục hoặc tất cả) và Catalog trả thủ tục đang công khai, nguồn loại PROCEDURE có lý do `PROCEDURE_UNPUBLISHED` được bật lại, kết quả `REACTIVATED`. Nội dung không đổi thì giữ nguyên chunk/embedding; nội dung đổi thì chia lại như đồng bộ thường (embedding chạy theo cơ chế sẵn có).
+  - Nguồn `MANUAL` không bao giờ tự bật lại; chỉ bật bằng `/activation`.
+  - Không có tác vụ nền tự bật lại hay tự đồng bộ nội dung (chủ dự án từ chối vì tốn hạn mức Gemini).
+  - Dữ liệu cũ: migration `20261202011051_KnowledgeInactiveReason` gán `PROCEDURE_UNPUBLISHED` cho mọi nguồn PROCEDURE đang ngừng (trước đây không lưu lý do, nên nguồn tắt tay cũng được coi như vậy; Quản lý thủ tục tắt lại thì thành `MANUAL`) và `MANUAL` cho nguồn PDF/TEXT/FAQ đang ngừng.
+  - Nguồn: `Domain/KnowledgeDocument.cs` (`KnowledgeInactiveReasons`), `Infrastructure/Knowledge/KnowledgeBaseService.SyncProcedure`/`SetActive`, `docs/sql/aiocr-knowledge-inactive-reason.sql`. Test `Aiocr/KnowledgeReactivationTests`.
+- Lịch sử: 2026-12-02 (KB-REACTIVATE-1202) thêm KB-STALE-02. Build 0/0, test 300/300; chưa chạy SQL, chưa deploy AIOCR.
