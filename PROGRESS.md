@@ -5953,3 +5953,13 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
   - `verify-and-change` và từ chối OTP cũ.
   - Chủ dự án thử bằng tài khoản test.
 - Không đổi code. App Password `WardMate-2026-11` (chưa dùng) có thể xóa sau khi IAM gửi mail ổn.
+
+## FE-HANDOFF-1202 — Bàn giao FE: đặt lại mật khẩu 3 bước + nút "Dùng lại" — 2026-12-02 (UTC+07)
+
+- **SMTP-IAM-1202:** chủ dự án xác nhận đã nhận mail OTP thật.
+- **Lỗi FE chủ dự án phát hiện:** màn "Đặt lại mật khẩu" gộp ô OTP với mật khẩu mới; cần 3 bước (tài khoản → mã → mật khẩu mới).
+- **Mới:** `docs/fe-handoff-2026-12-02.md`:
+  1. Đặt lại/đổi mật khẩu 3 bước theo API hiện có. Bước 2 chỉ kiểm định dạng; `iam.otp_invalid` ở bước 3 thì quay về bước 2.
+  2. Nút "Dùng lại" cho nguồn `inactiveReason = MANUAL`, nhãn "Theo thủ tục" cho `PROCEDURE_UNPUBLISHED`, kết quả đồng bộ `REACTIVATED`/`reactivated` (KB-STALE-02).
+- **Không đổi code/API.**
+- **Có thể làm thêm (chờ chủ dự án):** API kiểm mã OTP riêng để bước 2 báo đúng/sai ngay.
