@@ -45,6 +45,7 @@ public sealed class ChatDbContext(DbContextOptions<ChatDbContext> options) : DbC
         d.Property(x => x.ChunkingVersion).HasMaxLength(50).IsRequired();
         d.Property(x => x.EmbeddingModel).HasMaxLength(120);
         d.Property(x => x.EmbeddingError).HasMaxLength(100);
+        d.Property(x => x.InactiveReason).HasMaxLength(40);
         d.HasIndex(x => new { x.Status, x.IsActive });
         // One knowledge document per catalog procedure; manual/FAQ/PDF documents may reference a procedure freely.
         d.HasIndex(x => x.ProcedureId).IsUnique().HasFilter("source_type = 'PROCEDURE'");

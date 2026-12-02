@@ -4,12 +4,13 @@ public sealed record KnowledgeListQuery(string? Search = null, string? SourceTyp
     Guid? ProcedureId = null, int PageNumber = 1, int PageSize = 20);
 public sealed record KnowledgeDocumentSummaryDto(Guid Id, string Title, string SourceType, Guid? ProcedureId,
     string? SourceReference, string? SourceVersion, string Status, bool IsActive, int ChunkCount, int ContentLength,
-    Guid Revision, DateTime CreatedAt, DateTime UpdatedAt, DateTime? ChunkedAt);
+    Guid Revision, DateTime CreatedAt, DateTime UpdatedAt, DateTime? ChunkedAt, string? InactiveReason = null);
 public sealed record KnowledgeDocumentDto(Guid Id, string Title, string SourceType, Guid? ProcedureId,
     string? SourceReference, string? SourceVersion, string Status, bool IsActive, int ChunkCount, string ChunkingVersion,
     string Content, string ContentSha256, Guid CreatedBy, Guid UpdatedBy, Guid Revision,
     DateTime CreatedAt, DateTime UpdatedAt, DateTime? ChunkedAt, string[]? Warnings = null,
-    string? EmbeddingModel = null, int EmbeddingAttempts = 0, DateTime? NextEmbeddingAt = null, string? EmbeddingError = null, DateTime? EmbeddedAt = null);
+    string? EmbeddingModel = null, int EmbeddingAttempts = 0, DateTime? NextEmbeddingAt = null, string? EmbeddingError = null, DateTime? EmbeddedAt = null,
+    string? InactiveReason = null);
 public sealed record KnowledgeChunkDto(Guid Id, int ChunkIndex, string? Heading, string Content, int CharCount, string ContentSha256);
 
 public sealed record CreateKnowledgeTextInput(string Title, string SourceType, string Content, Guid? ProcedureId = null);
@@ -20,7 +21,7 @@ public sealed record KnowledgePdfInput(string? Title, Guid? ProcedureId, string 
 
 public sealed record ProcedureSyncResult(string Outcome, KnowledgeDocumentSummaryDto? Document);
 public sealed record ProcedureSyncAllResult(int Scanned, int Created, int Updated, int Unchanged, int Deactivated,
-    int Failed, bool Complete, Guid[] FailedProcedureIds);
+    int Failed, bool Complete, Guid[] FailedProcedureIds, int Reactivated = 0);
 
 public interface IKnowledgeBase
 {

@@ -328,6 +328,11 @@ namespace WardMate.Services.AIOCR.Infrastructure.Migrations
                         .HasColumnType("character varying(120)")
                         .HasColumnName("embedding_model");
 
+                    b.Property<string>("InactiveReason")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("inactive_reason");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean")
                         .HasColumnName("is_active");

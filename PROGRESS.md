@@ -5902,3 +5902,38 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Blob:** `delete-batch` `procedure-sources`, `form-templates` → 0 tệp; container giữ nguyên; bản sao 17 tệp còn.
 - **Kiểm:** đếm các bảng trên = 0; health 6 service 200; `GET /api/v1/procedures` → `items: []`; chatbot hỏi trợ cấp thất nghiệp → `grounded: false`, không nguồn (không cần khởi động lại AIOCR). Chưa thử đăng nhập bằng tài khoản thật.
 - **Còn lại:** Quản lý thủ tục nhập lại lĩnh vực, biểu mẫu, thủ tục rồi "Đồng bộ thủ tục → Tất cả"; Quản lý phường gán lại lĩnh vực cán bộ; Admin nhập ngày lễ nếu thiếu. Khôi phục: `pg_restore --clean --if-exists` từ 2 tệp dump, blob chép ngược từ `wardmate-backups/reset-20261128/`.
+
+## KB-REACTIVATE-1202 — Bật lại nguồn AI theo thủ tục + chẩn đoán SMTP OTP — 2026-12-02 (UTC+07)
+
+- **Nguồn:** chủ dự án giao qua phiên FE (kiểm thử): nguồn "Thủ tục (đồng bộ)" của 1.001612 kẹt "Ngừng dùng" dù thủ tục đã công khai lại; FE bản mới bỏ nút "Dùng lại" (hiện "Theo thủ tục").
+- **Đã làm (AIOCR):**
+  - `Domain/KnowledgeDocument.cs`: `InactiveReason` + `KnowledgeInactiveReasons` (`PROCEDURE_UNPUBLISHED`, `MANUAL`, `ReactivateIfPublishedAgain`, `Deactivate`).
+  - `Infrastructure/Knowledge/KnowledgeBaseService.cs`:
+    - Đồng bộ tắt vì thủ tục ẩn → lý do `PROCEDURE_UNPUBLISHED`; `/activation` tắt → `MANUAL`, bật → xóa lý do.
+    - Đồng bộ thủ tục đang công khai bật lại nguồn `PROCEDURE_UNPUBLISHED` (outcome `REACTIVATED`, `reactivated` trong đồng bộ tất cả).
+    - Không gọi AI khi nội dung không đổi.
+  - `Application/KnowledgeContracts.cs`: `inactiveReason` trong DTO danh sách/chi tiết; `ProcedureSyncAllResult.reactivated`.
+  - `Infrastructure/ChatDbContext.cs`: cột `inactive_reason` (40).
+  - Migration `20261202011051_KnowledgeInactiveReason`: thêm cột + gán lý do cho dữ liệu cũ (nguồn PROCEDURE đang ngừng → `PROCEDURE_UNPUBLISHED`, nguồn khác → `MANUAL`).
+  - SQL `docs/sql/aiocr-knowledge-inactive-reason.sql`.
+  - Không thêm tác vụ nền, không tự đồng bộ nội dung.
+- **Test:** `tests/WardMate.UnitTests/Aiocr/KnowledgeReactivationTests.cs` (6). Build Release `-warnaserror -m:1` 0/0; `dotnet test` 300/300. Chưa chạy DB/AI thật.
+- **Docs:** `docs/api-guide.md` (outcome `REACTIVATED`, `inactiveReason`, `reactivated`); `docs/system-constraints.md` KB-STALE-02.
+- **FE (nhóm FE):** hiện "Dùng lại" cho nguồn `inactiveReason = MANUAL` (gọi `/activation`), giữ nhãn "Theo thủ tục" cho `PROCEDURE_UNPUBLISHED`.
+- **Triển khai:** chạy SQL trên DB AIOCR rồi deploy AIOCR. Sau đó Quản lý thủ tục bấm Đồng bộ 1.001612 → `REACTIVATED`.
+- **SMTP OTP (không đổi code):**
+  - Xác nhận theo code: `IamEmailSender.Enabled` cần đủ `Email:Enabled`, `Host`, `From`, `Username`, `Password`; thiếu `Email__Password` → `POST /api/v1/auth/password-otp/request` trả 503 `iam.email_unavailable`.
+  - Chủ dự án tự làm trên Portal:
+    1. Tạo App Password Gmail cho đúng tài khoản `Email__Username`.
+    2. Thêm secret `email-password` vào `wardmate-iam`.
+    3. Thêm env `Email__Password` tham chiếu secret, rồi Save/Create.
+    4. Kiểm `/api/iam/health/ready`, OTP 202, `verify-and-change` 200, OTP cũ bị từ chối.
+  - Không ghi giá trị secret vào tài liệu.
+
+## DEPLOY-1202a — KB-REACTIVATE-1202 lên Azure (AIOCR) — 2026-12-02 (UTC+07)
+
+- **Git:** chủ dự án duyệt "Push và deploy". Local rebase 8 commit lên 21 commit mới trên `origin/kha` (PROD-RUNBOOK-1201, tham vấn nhiều chuyên viên); xung đột `docs/system-constraints.md` giữ cả hai phía. Build Release `-warnaserror -m:1` 0/0, `dotnet test` 313/313 sau gộp. Push `kha` `349263d..e7b31ed` (không force).
+- **SQL:** `docs/sql/aiocr-knowledge-inactive-reason.sql` trên DB AIOCR (lịch sử migration `migration_id`/`product_version`, khớp script): thêm `knowledge_documents.inactive_reason`; 1 nguồn PROCEDURE đang ngừng → `PROCEDURE_UNPUBLISHED`; 7 nguồn đang dùng giữ null.
+- **AIOCR:** tag `kbreact-20261202-01`, `wardmate-aiocr@sha256:f7d40b63af889ab62c7771f4f4ef5259eff9143317aeaf9a85820f22048a52ad`; health trước 200, update `Succeeded`, health sau 200; `Knowledge__EmbeddingEnabled`/`Knowledge__RagEnabled` vẫn `true`. Image gồm cả 2 thay đổi AIOCR PROD-RUNBOOK-1201 (`Gemini:TotalTimeoutSeconds` mặc định 85, câu NoSourceAnswer mới). Rollback `acrwardmate6ll4.azurecr.io/wardmate-aiocr@sha256:30b3facc7775975bc1334fdfee8604b570c7fb990e00221bf10e424b2f7cd247` (bản đang chạy trước đó, do phiên khác deploy).
+- **Kiểm:** `GET /api/v1/ai/knowledge/documents?sourceType=PROCEDURE` không token → 401 (route có). Chưa gọi có token để xem `inactiveReason`, chưa thử Đồng bộ 1.001612 (không dùng tài khoản thật).
+- **Chưa làm:** SMTP OTP IAM (chủ dự án tự thêm secret trên Portal). `main` (merge commit `01a3c58`) và `deploy` (`a507c76`) không fast-forward được với `kha` — chưa đụng tới.

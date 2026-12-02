@@ -29,7 +29,7 @@ public sealed class KnowledgeBaseService(ChatDbContext db, IProcedureCatalogSour
         var total = await docs.CountAsync(ct);
         var items = await docs.OrderByDescending(x => x.UpdatedAt).ThenBy(x => x.Id).Skip((q.PageNumber - 1) * q.PageSize).Take(q.PageSize)
             .Select(x => new KnowledgeDocumentSummaryDto(x.Id, x.Title, x.SourceType, x.ProcedureId, x.SourceReference, x.SourceVersion,
-                x.Status, x.IsActive, x.ChunkCount, x.Content.Length, x.Revision, x.CreatedAt, x.UpdatedAt, x.ChunkedAt)).ToArrayAsync(ct);
+                x.Status, x.IsActive, x.ChunkCount, x.Content.Length, x.Revision, x.CreatedAt, x.UpdatedAt, x.ChunkedAt, x.InactiveReason)).ToArrayAsync(ct);
         return new(items, q.PageNumber, q.PageSize, total);
     }
 
@@ -89,7 +89,10 @@ public sealed class KnowledgeBaseService(ChatDbContext db, IProcedureCatalogSour
         Mutate(id, input.ExpectedRevision, doc =>
         {
             if (doc.IsActive == input.IsActive) Fail(409, "knowledge.no_change", input.IsActive ? "Tài liệu đang được sử dụng." : "Tài liệu đã ngừng sử dụng.");
-            doc.IsActive = input.IsActive; Touch(doc, actor);
+            // KB-STALE-02: tắt tay thì Đồng bộ không tự bật lại; bật tay thì xóa lý do.
+            if (input.IsActive) { doc.IsActive = true; doc.InactiveReason = null; }
+            else KnowledgeInactiveReasons.Deactivate(doc, KnowledgeInactiveReasons.Manual);
+            Touch(doc, actor);
         }, ct);
 
     public Task<KnowledgeDocumentDto> Rechunk(Guid actor, Guid id, KnowledgeRevisionInput input, CancellationToken ct) =>
@@ -108,7 +111,7 @@ public sealed class KnowledgeBaseService(ChatDbContext db, IProcedureCatalogSour
         {
             if (doc is null) Fail(404, "knowledge.procedure_not_found", "Thủ tục không tồn tại hoặc đang ngừng áp dụng trong Procedure Catalog.");
             if (!doc!.IsActive) { await tx.CommitAsync(ct); return new("UNCHANGED", Summary(doc)); }
-            doc.IsActive = false; Touch(doc, actor); outcome = "DEACTIVATED";
+            KnowledgeInactiveReasons.Deactivate(doc, KnowledgeInactiveReasons.ProcedureUnpublished); Touch(doc, actor); outcome = "DEACTIVATED";
         }
         else
         {
@@ -130,11 +133,14 @@ public sealed class KnowledgeBaseService(ChatDbContext db, IProcedureCatalogSour
             }
             else
             {
-                // Content follows the catalog, but IsActive stays a manager decision: sync never re-enables a document.
+                // Content follows the catalog. A source the manager turned off (MANUAL) stays off; see KB-STALE-02 below.
                 doc.Title = title; doc.SourceReference = procedure.ProcedureCode; doc.SourceVersion = version;
                 await db.KnowledgeChunks.Where(x => x.DocumentId == doc.Id).ExecuteDeleteAsync(ct);
                 Replace(doc, content); db.KnowledgeChunks.AddRange(doc.Chunks); Touch(doc, actor); outcome = "UPDATED";
             }
+            // KB-STALE-02: thủ tục công khai lại → bật lại nguồn mà hệ thống đã tắt vì thủ tục bị ẩn. Nội dung không đổi thì
+            // giữ nguyên chunk/embedding (không gọi AI); nội dung đổi thì đã chia lại ở trên như đồng bộ thường.
+            if (KnowledgeInactiveReasons.ReactivateIfPublishedAgain(doc)) { Touch(doc, actor); outcome = "REACTIVATED"; }
         }
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(outcome, Summary(doc));
@@ -143,20 +149,20 @@ public sealed class KnowledgeBaseService(ChatDbContext db, IProcedureCatalogSour
     public async Task<ProcedureSyncAllResult> SyncAllProcedures(Guid actor, CancellationToken ct)
     {
         var listing = await catalog.ListActive(MaxSyncProcedures, ct);
-        int created = 0, updated = 0, unchanged = 0, deactivated = 0;
+        int created = 0, updated = 0, unchanged = 0, deactivated = 0, reactivated = 0;
         var failed = new List<Guid>();
         foreach (var id in listing.Ids)
         {
             try
             {
                 var result = await SyncProcedure(actor, id, ct);
-                switch (result.Outcome) { case "CREATED": created++; break; case "UPDATED": updated++; break; case "DEACTIVATED": deactivated++; break; default: unchanged++; break; }
+                switch (result.Outcome) { case "CREATED": created++; break; case "UPDATED": updated++; break; case "DEACTIVATED": deactivated++; break; case "REACTIVATED": reactivated++; break; default: unchanged++; break; }
             }
             catch (AiFailure) { failed.Add(id); db.ChangeTracker.Clear(); }
         }
         var (staleDeactivated, staleFailed) = await DeactivateStale(actor, listing, ct);
         deactivated += staleDeactivated; failed.AddRange(staleFailed);
-        return new(listing.Ids.Length, created, updated, unchanged, deactivated, failed.Count, listing.Complete, failed.ToArray());
+        return new(listing.Ids.Length, created, updated, unchanged, deactivated, failed.Count, listing.Complete, failed.ToArray(), reactivated);
     }
 
     /// <summary>
@@ -317,8 +323,8 @@ public sealed class KnowledgeBaseService(ChatDbContext db, IProcedureCatalogSour
     private static void Fail(int status, string code, string message) => throw new AiFailure(status, code, message);
 
     private static KnowledgeDocumentSummaryDto Summary(KnowledgeDocument x) => new(x.Id, x.Title, x.SourceType, x.ProcedureId, x.SourceReference,
-        x.SourceVersion, x.Status, x.IsActive, x.ChunkCount, x.Content.Length, x.Revision, x.CreatedAt, x.UpdatedAt, x.ChunkedAt);
+        x.SourceVersion, x.Status, x.IsActive, x.ChunkCount, x.Content.Length, x.Revision, x.CreatedAt, x.UpdatedAt, x.ChunkedAt, x.InactiveReason);
     private static KnowledgeDocumentDto Dto(KnowledgeDocument x) => new(x.Id, x.Title, x.SourceType, x.ProcedureId, x.SourceReference,
         x.SourceVersion, x.Status, x.IsActive, x.ChunkCount, x.ChunkingVersion, x.Content, x.ContentSha256, x.CreatedBy, x.UpdatedBy,
-        x.Revision, x.CreatedAt, x.UpdatedAt, x.ChunkedAt, null, x.EmbeddingModel, x.EmbeddingAttempts, x.NextEmbeddingAt, x.EmbeddingError, x.EmbeddedAt);
+        x.Revision, x.CreatedAt, x.UpdatedAt, x.ChunkedAt, null, x.EmbeddingModel, x.EmbeddingAttempts, x.NextEmbeddingAt, x.EmbeddingError, x.EmbeddedAt, x.InactiveReason);
 }
