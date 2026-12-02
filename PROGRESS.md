@@ -5937,3 +5937,19 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **AIOCR:** tag `kbreact-20261202-01`, `wardmate-aiocr@sha256:f7d40b63af889ab62c7771f4f4ef5259eff9143317aeaf9a85820f22048a52ad`; health trước 200, update `Succeeded`, health sau 200; `Knowledge__EmbeddingEnabled`/`Knowledge__RagEnabled` vẫn `true`. Image gồm cả 2 thay đổi AIOCR PROD-RUNBOOK-1201 (`Gemini:TotalTimeoutSeconds` mặc định 85, câu NoSourceAnswer mới). Rollback `acrwardmate6ll4.azurecr.io/wardmate-aiocr@sha256:30b3facc7775975bc1334fdfee8604b570c7fb990e00221bf10e424b2f7cd247` (bản đang chạy trước đó, do phiên khác deploy).
 - **Kiểm:** `GET /api/v1/ai/knowledge/documents?sourceType=PROCEDURE` không token → 401 (route có). Chưa gọi có token để xem `inactiveReason`, chưa thử Đồng bộ 1.001612 (không dùng tài khoản thật).
 - **Chưa làm:** SMTP OTP IAM (chủ dự án tự thêm secret trên Portal). `main` (merge commit `01a3c58`) và `deploy` (`a507c76`) không fast-forward được với `kha` — chưa đụng tới.
+
+## SMTP-IAM-1202 — Bật Email OTP cho IAM trên Azure — 2026-12-02 (UTC+07)
+
+- **Chủ dự án chạy trong Cloud Shell:**
+  - Chép secret `email-password` từ `wardmate-analytics-system` (App Password Gmail "WardMate" đang dùng) sang `wardmate-iam`.
+  - Thêm env `Email__Password=secretref:email-password`.
+  - `az containerapp update` → `Succeeded`.
+  - Không in giá trị secret.
+- **Kiểm (Claude, không gửi mail thật):**
+  - `/api/iam/health/ready` 200 Healthy.
+  - `POST /api/v1/auth/password-otp/request` với địa chỉ không tồn tại (`example.invalid`) → 202 (trước đó 503 `iam.email_unavailable`), tức IAM đã nhận đủ cấu hình Email.
+- **Chưa kiểm:**
+  - Mail OTP tới hộp thư thật (API trả 202 cả khi gửi SMTP lỗi).
+  - `verify-and-change` và từ chối OTP cũ.
+  - Chủ dự án thử bằng tài khoản test.
+- Không đổi code. App Password `WardMate-2026-11` (chưa dùng) có thể xóa sau khi IAM gửi mail ổn.
