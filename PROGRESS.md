@@ -3,6 +3,18 @@
 
 # WardMate — Nhật ký phát triển
 
+## DEPLOY-AZURE-1205 — Deploy DocumentForm chống tạo trùng bản PDF (DOC-PDF-DEDUP-01) lên Azure | 2026-12-05 21:19 (Asia/Saigon)
+
+- **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `1486c29`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, cập nhật `wardmate-documentform` trên `rg-wardmate` theo đúng `docs/antigravity-azure-runbook.md`.
+- **Chi tiết service đã deploy:**
+  - `wardmate-documentform`
+    - Tag mới: `documentform-20261205-01`
+    - Digest: `sha256:c28afb6ff2aa8f5de0de16f5aefce7765db0b8b9d741e4e7c803cfcb4edeb367`
+    - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-documentform@sha256:016a6e6358c10a10ee638752b8a02d6804880859d8a92a9500c49509b3bde4ab`
+    - Trạng thái: `Succeeded`, Revision `wardmate-documentform--latest` (`Healthy`, `Running`)
+    - `/api/document-form/health/ready` → `HTTP 200` (`{"status":"Healthy","durationMs":85,"checks":[{"name":"database","status":"Healthy","description":"reachable","durationMs":85}]}`)
+- **Lưu ý kiểm thử:** đã hoàn tất cleanup SQL trùng cũ trên Supabase (theo xác nhận người dùng); kiểm tra thêm trên Web/Mobile với `POST /api/v1/applications/{id}/generate-pdf` (HTTP `200`) khi bấm nhiều lần hoặc mở 2 tab cùng lúc.
+
 ## DOC-PDF-DEDUP-01 — Không tạo trùng bản PDF sau tiền kiểm & dọn dữ liệu trùng | 2026-12-05 21:08 (Asia/Saigon)
 
 - **Mục đích:** Ngăn lỗi tạo nhiều dòng `GeneratedDocument` và tệp Blob trùng lặp khi người dân bấm "Tạo PDF" nhiều lần, mở 2 tab, hoặc gửi 2 request song song cho cùng tờ khai đã `ReadyForDownload`.
