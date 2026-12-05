@@ -86,62 +86,85 @@ public sealed class GeneratePdfDocumentCommandHandler
         if (submission.Status != SubmissionStatus.ReadyForDownload)
             return DocumentFormErrors.SubmissionNotReady(submission.Id, submission.Status.ToString());
 
+        var sanitizedType = string.IsNullOrWhiteSpace(request.DocumentType)
+            ? "ORIGINAL_SUBMISSION"
+            : request.DocumentType.Trim().ToUpperInvariant();
+
+        await using var generationLock = await _dbContext.AcquirePdfGenerationLockAsync(
+            submission.Id,
+            sanitizedType,
+            cancellationToken);
+
+        // 3. Đảm bảo mã QR tồn tại và nâng cấp QR cũ (/qr-lookup → /pdf-redirect) trước khi tái sử dụng PDF
+        var approvedQr = await _dbContext.ApprovedQrs
+            .FirstOrDefaultAsync(q => q.ApplicationId == request.ApplicationId, cancellationToken);
+
+        if (approvedQr is null)
+        {
+            approvedQr = _qrService.Generate(request.ApplicationId, submission.Id);
+            _dbContext.ApprovedQrs.Add(approvedQr);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        else if (!approvedQr.QrCodeValue.Contains("/pdf-redirect"))
+        {
+            // QR cũ trỏ đến /qr-lookup — regenerate để trỏ đến /pdf-redirect
+            var newQr = _qrService.Generate(request.ApplicationId, submission.Id);
+            approvedQr.Update(newQr.QrCodeValue, newQr.QrImagePng);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+
+        // 4. Tái sử dụng bản PDF còn hợp lệ (tạo sau lần xác nhận sẵn sàng gần nhất và còn tồn tại trên Blob)
+        var reviewedAt = submission.ReviewedAt ?? submission.UpdatedAtUtc ?? submission.CreatedAtUtc;
+        var existing = await _dbContext.GeneratedDocuments
+            .Where(d => d.ApplicationId == request.ApplicationId
+                        && d.SubmissionId == submission.Id
+                        && d.DocumentType == sanitizedType
+                        && !d.IsDeleted
+                        && d.CreatedAtUtc >= reviewedAt)
+            .OrderByDescending(d => d.CreatedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (existing is not null)
+        {
+            var existingBlobName = ExtractBlobName(existing.PdfBlobUrl);
+            if (await _blobClient.ExistsAsync(existingBlobName, ct: cancellationToken))
+            {
+                await generationLock.CompleteAsync(cancellationToken);
+                return ToDto(existing);
+            }
+
+            existing.SoftDelete(DateTime.UtcNow);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+
         Stream? docxStream = null;
         var fileName = request.FileName;
 
         try
         {
-            // 3. Lấy Stream DOCX
-            if (request.FileStream is not null && request.FileStream.Length > 0)
+            // 5. Lấy Stream DOCX đã lưu
+            if (string.IsNullOrWhiteSpace(submission.BlobUrl))
             {
-                docxStream = request.FileStream;
-                fileName ??= submission.FileName;
+                return DocumentFormErrors.SubmissionFileNotFound(submission.Id);
             }
-            else
+
+            fileName ??= submission.FileName;
+            var blobName = ExtractBlobName(submission.BlobUrl);
+            docxStream = await _blobClient.DownloadAsync(blobName, ct: cancellationToken);
+
+            if (docxStream is null)
             {
-                if (string.IsNullOrWhiteSpace(submission.BlobUrl))
-                {
-                    return DocumentFormErrors.SubmissionFileNotFound(submission.Id);
-                }
-
-                fileName ??= submission.FileName;
-                var blobName = ExtractBlobName(submission.BlobUrl);
-                docxStream = await _blobClient.DownloadAsync(blobName, ct: cancellationToken);
-
-                if (docxStream is null)
-                {
-                    return DocumentFormErrors.SubmissionFileNotFound(submission.Id);
-                }
+                return DocumentFormErrors.SubmissionFileNotFound(submission.Id);
             }
 
             fileName = string.IsNullOrWhiteSpace(fileName) ? "submission.docx" : fileName;
 
-            // 4. Strip toàn bộ Word comments khỏi DOCX trước khi render PDF
+            // 6. Strip toàn bộ Word comments khỏi DOCX trước khi render PDF
             // Cán bộ có thể đã thêm comment/ghi chú lên DOCX để hướng dẫn người dân,
             // nhưng file PDF xuất ra cho người dân in phải sạch, không chứa comment nội bộ.
             using var cleanDocxStream = DocxCommentStripper.Strip(docxStream);
 
-            // 4b. TASK-23: Chèn mã QR tra cứu vào cuối DOCX trước khi render PDF
-            // Lấy QR tham chiếu đã có (hoặc sinh mới khi kết xuất giấy tờ sẵn sàng). Dùng stream tạm để không ảnh hưởng cleanDocxStream.
-            var approvedQr = await _dbContext.ApprovedQrs
-                .FirstOrDefaultAsync(q => q.ApplicationId == request.ApplicationId, cancellationToken);
-
-            if (approvedQr is null)
-            {
-                approvedQr = _qrService.Generate(request.ApplicationId, submission.Id);
-                _dbContext.ApprovedQrs.Add(approvedQr);
-                await _dbContext.SaveChangesAsync(cancellationToken);
-            }
-            else if (!approvedQr.QrCodeValue.Contains("/pdf-redirect"))
-            {
-                // QR cũ trỏ đến /qr-lookup — regenerate để trỏ đến /pdf-redirect
-                var newQr = _qrService.Generate(request.ApplicationId, submission.Id);
-                approvedQr.Update(newQr.QrCodeValue, newQr.QrImagePng);
-                await _dbContext.SaveChangesAsync(cancellationToken);
-            }
-
-
-            // 5. Chuyển đổi DOCX sạch (không dán mã QR vào nội dung văn bản) sang PDF bằng Render Engine
+            // 7. Chuyển đổi DOCX sạch (không dán mã QR vào nội dung văn bản) sang PDF bằng Render Engine
             Stream pdfStream;
             try
             {
@@ -156,11 +179,7 @@ public sealed class GeneratePdfDocumentCommandHandler
 
             using var renderedPdf = pdfStream;
 
-            // 3. Upload file PDF kết xuất lên Azure Blob Storage
-            var sanitizedType = string.IsNullOrWhiteSpace(request.DocumentType)
-                ? "ORIGINAL_SUBMISSION"
-                : request.DocumentType.Trim().ToUpperInvariant();
-
+            // 8. Upload file PDF kết xuất lên Azure Blob Storage
             var blobPath = $"generated-documents/{request.ApplicationId}/{sanitizedType.ToLowerInvariant()}_{Guid.NewGuid():N}.pdf";
 
             string pdfBlobUrl;
@@ -179,22 +198,15 @@ public sealed class GeneratePdfDocumentCommandHandler
                 return DocumentFormErrors.BlobUploadFailed(ex.Message);
             }
 
-            // 4. Lưu hoặc cập nhật bản ghi GeneratedDocument vào DB
+            // 9. Lưu bản ghi GeneratedDocument vào DB và commit transaction/lock
             // Each result has its own immutable record; one form must not overwrite another form's PDF.
             var generatedDocument = new GeneratedDocument(request.ApplicationId, sanitizedType, pdfBlobUrl, request.CreatedBy, request.SubmissionId);
             _dbContext.GeneratedDocuments.Add(generatedDocument);
 
             await _dbContext.SaveChangesAsync(cancellationToken);
+            await generationLock.CompleteAsync(cancellationToken);
 
-            return new GeneratedDocumentDto
-            {
-                Id = generatedDocument.Id,
-                ApplicationId = generatedDocument.ApplicationId,
-                SubmissionId = generatedDocument.SubmissionId,
-                DocumentType = generatedDocument.DocumentType,
-                PdfBlobUrl = generatedDocument.PdfBlobUrl,
-                CreatedAtUtc = generatedDocument.CreatedAtUtc
-            };
+            return ToDto(generatedDocument);
         }
         finally
         {
@@ -204,6 +216,16 @@ public sealed class GeneratePdfDocumentCommandHandler
             }
         }
     }
+
+    private static GeneratedDocumentDto ToDto(GeneratedDocument doc) => new()
+    {
+        Id = doc.Id,
+        ApplicationId = doc.ApplicationId,
+        SubmissionId = doc.SubmissionId,
+        DocumentType = doc.DocumentType,
+        PdfBlobUrl = doc.PdfBlobUrl,
+        CreatedAtUtc = doc.CreatedAtUtc
+    };
 
     private static string ExtractBlobName(string blobUrl)
     {
