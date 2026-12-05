@@ -1678,7 +1678,7 @@ PDF xuất ra **không chứa comment của cán bộ**: backend dùng `DocxComm
 
 | API | Ai gọi, lúc nào và request | Thành công | Lỗi thường gặp và cách xử lý |
 |---|---|---|---|
-| `POST /api/v1/applications/{applicationId}/generate-pdf` | **Người dân** kích hoạt sau khi hồ sơ được cán bộ duyệt (`Status=ReadyForDownload`). Multipart: bắt buộc `submissionId` đã lưu và thuộc hồ sơ; `documentType` mặc định `ORIGINAL_SUBMISSION`. Không truyền file thay thế. | 200 `{id, applicationId, documentType, pdfBlobUrl, createdAtUtc}` | 400 `document.submission_not_ready` — hồ sơ chưa được duyệt; 403 không phải chủ hồ sơ; 404 không tìm thấy submission; 503 Blob/Render lỗi. |
+| `POST /api/v1/applications/{applicationId}/generate-pdf` | **Người dân** kích hoạt sau khi hồ sơ được cán bộ duyệt (`Status=ReadyForDownload`). Multipart: bắt buộc `submissionId` đã lưu và thuộc hồ sơ; `documentType` mặc định `ORIGINAL_SUBMISSION`. Không truyền file thay thế. **Từ 05/12/2026 (DOC-PDF-DEDUP-01):** nếu đã có bản PDF cùng `(submissionId, documentType)` sinh từ thời điểm xác nhận gần nhất (`ReviewedAt`) và file Blob còn tồn tại, BE trả lại ngay bản đó thay vì render lại; 2 request song song được khóa tuần tự theo `(submissionId, documentType)`. | 200 `{id, applicationId, submissionId, documentType, pdfBlobUrl, createdAtUtc}` | 400 `document.submission_not_ready` — hồ sơ chưa được duyệt; 403 không phải chủ hồ sơ; 404 không tìm thấy submission; 503 Blob/Render lỗi. |
 | `GET /api/v1/applications/{applicationId}/generated-documents` | FE lấy danh sách PDF đã sinh cho hồ sơ. | 200 danh sách `GeneratedDocumentDto` | 401 chưa đăng nhập; 400 applicationId không hợp lệ. |
 | `GET /api/v1/generated-documents/{documentId}/download` | Người dân/cán bộ tải file PDF giấy tờ chuẩn bị để in hoặc đóng dấu. | 200 binary stream `application/pdf` | 404 không tìm thấy document hoặc blob bị xóa; 400 hồ sơ chưa được duyệt (người dân). |
 
@@ -3497,7 +3497,7 @@ POST `/api/v1/applications/{id}/generate-pdf` trên DocumentForm nhận multipar
 Không gửi File mới: backend dùng DOCX đã lưu. Cần chủ hồ sơ hoặc cán bộ đang thụ lý,
 Workflow DOCUMENTS_READY và đơn hợp lệ đã chốt. 200 trả GeneratedDocumentDto có `id` dùng để tải PDF,
 và `submissionId` chỉ định chính xác đơn gốc đã kết xuất.
-Mỗi lần xuất tạo bản ghi riêng; không ghi đè PDF của đơn khác trong cùng Application.
+Mỗi cặp `(submissionId, documentType)` giữ một bản PDF hiệu lực cho mỗi lần xác nhận sẵn sàng (`ReviewedAt`): gọi lại khi chưa có chỉnh sửa/xác nhận mới sẽ trả về **200** cùng `GeneratedDocumentDto` hiện có mà không render hay tạo dòng trùng (vẫn nâng cấp QR cũ sang `/pdf-redirect` nếu cần); khi cán bộ yêu cầu sửa và xác nhận sẵn sàng lại (`ReviewedAt` mới hơn) hoặc file Blob bị mất, BE sẽ render bản PDF mới; không ghi đè PDF của đơn khác trong cùng Application.
 
 GET `/api/v1/applications/{id}/generated-documents` lấy danh sách PDF kết xuất của hồ sơ; hỗ trợ lọc theo `?submissionId={guid}` để lấy đúng file của đơn tương ứng.
 Mỗi phần tử trong danh sách trả về chứa `id`, `applicationId`, `submissionId`, `documentType`, `pdfBlobUrl` và `createdAtUtc`.

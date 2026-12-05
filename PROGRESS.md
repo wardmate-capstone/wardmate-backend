@@ -3,6 +3,64 @@
 
 # WardMate — Nhật ký phát triển
 
+## DOC-PDF-DEDUP-01 — Không tạo trùng bản PDF sau tiền kiểm & dọn dữ liệu trùng | 2026-12-05 21:08 (Asia/Saigon)
+
+- **Mục đích:** Ngăn lỗi tạo nhiều dòng `GeneratedDocument` và tệp Blob trùng lặp khi người dân bấm "Tạo PDF" nhiều lần, mở 2 tab, hoặc gửi 2 request song song cho cùng tờ khai đã `ReadyForDownload`.
+- **Thay đổi logic & DB:**
+  - `IDocumentDbContext` & `DocumentDbContext`: bổ sung `AcquirePdfGenerationLockAsync(submissionId, documentType, ct)` — dùng `BeginTransactionAsync` + `pg_advisory_xact_lock(hashtextextended(..., 401))` trên PostgreSQL (đa-replica) và `SemaphoreSlim` theo khóa trên InMemory unit test.
+  - `GeneratePdfDocumentCommandHandler`: chuẩn hóa `DocumentType`, đưa bước tạo/nâng cấp QR (`/qr-lookup` → `/pdf-redirect`) lên trước kiểm tra PDF sẵn có, tái sử dụng bản `GeneratedDocument` cùng `(ApplicationId, SubmissionId, DocumentType)` chưa xóa có `CreatedAtUtc >= (ReviewedAt ?? UpdatedAtUtc ?? CreatedAtUtc)` và còn tồn tại trên Blob (`ExistsAsync`), hoặc soft-delete bản DB mất blob và render lại.
+  - `GeneratedDocumentsController.GeneratePdf`: giữ nguyên mã trả về **HTTP 200** (`GeneratedDocumentDto`), khớp tài liệu API hiện hành (lưu ý Mobile: không trả `201`).
+  - Tạo mới script SQL idempotent `docs/sql/documentform-dedup-generated-documents.sql`: soft-delete các dòng `document.generated_documents` trùng `(submission_id, document_type)`, giữ lại bản `created_at` mới nhất (không chạm bản ghi `submission_id IS NULL` như `COMBINED_APPLICATION`).
+- **Đường dẫn thay đổi / tạo mới:**
+  - Sửa: `src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.Application/Interfaces/IDocumentDbContext.cs`
+  - Sửa: `src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.Infrastructure/Persistence/DocumentDbContext.cs`
+  - Sửa: `src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.Application/Commands/GeneratePdfDocumentCommand.cs`
+  - Tạo mới: `docs/sql/documentform-dedup-generated-documents.sql`
+  - Tạo mới: `tests/WardMate.UnitTests/DocumentForm/GeneratePdfDeduplicationTests.cs` (+6 unit tests: gọi 2 lần chỉ render 1 lần, nâng cấp QR cũ khi tái sử dụng PDF, tạo lại sau `RequestRevision` + `ConfirmReadiness`, tách biệt `DocumentType`/`SubmissionId`, blob bị mất, và 2 request song song `Task.WhenAll`)
+  - Sửa: `docs/api-guide.md`, `docs/system-constraints.md`, `PROGRESS.md`
+- **Endpoint ảnh hưởng:**
+  - `POST /api/v1/applications/{applicationId}/generate-pdf`: trả **200** `GeneratedDocumentDto` (`{ id, applicationId, submissionId, documentType, pdfBlobUrl, createdAtUtc }`).
+- **Kết quả build & test:**
+  - `dotnet build WardMate.sln -c Release -warnaserror --no-restore --disable-build-servers -m:1`: **0 errors, 0 warnings**
+  - `dotnet test WardMate.sln -c Release --no-build --disable-build-servers -m:1`: **325/325 passed** (0 failed, 0 skipped; +6 test mới ở `GeneratePdfDeduplicationTests`, unit level với EF InMemory & fake Blob/Gotenberg/QR).
+- **Lưu ý triển khai & Frontend / Mobile:**
+  - Mobile cần kiểm tra lại để nhận HTTP **200** từ `POST /api/v1/applications/{id}/generate-pdf` (thay vì cứng `201`).
+  - Chạy `docs/sql/documentform-dedup-generated-documents.sql` trên Supabase `wardmate-db` để soft-delete các bản PDF trùng cũ (tùy chọn dọn file rác Blob riêng nếu cần).
+  - Cần build & deploy lại `wardmate-documentform` lên Azure.
+
+## DEPLOY-AZURE-1201 — Deploy 4 service ApplicationWorkflow, DocumentForm, AIOCR, IAM từ nhánh kha lên Azure | 2026-12-01 23:38 (Asia/Saigon)
+
+- **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `349263d`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, cập nhật từng Container App trên `rg-wardmate` theo đúng `docs/antigravity-azure-runbook.md`.
+- **Chi tiết 4 service đã deploy:**
+  1. `wardmate-application-workflow`
+     - Tag mới: `workflow-20261201-01`
+     - Digest: `sha256:f337ab4c1b4c367faf3f2d9e04d15d20f5195d0de270cafa892d3d8ab5be0586`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-application-workflow:workflow-20261128-02`
+     - Trạng thái: `Succeeded`, Revision `wardmate-application-workflow--latest` (`Healthy`, `Running`)
+     - `/api/application-workflow/health/ready` → `HTTP 200` (`database: Healthy`, `rabbitmq: Healthy`)
+  2. `wardmate-documentform`
+     - Tag mới: `documentform-20261201-01`
+     - Digest: `sha256:016a6e6358c10a10ee638752b8a02d6804880859d8a92a9500c49509b3bde4ab`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-documentform:documentform-20261128-02`
+     - Trạng thái: `Succeeded`, Revision `wardmate-documentform--latest` (`Healthy`, `Running`)
+     - `/api/document-form/health/ready` → `HTTP 200` (`database: Healthy`)
+  3. `wardmate-aiocr`
+     - Tag mới: `aiocr-20261201-01`
+     - Digest: `sha256:30b3facc7775975bc1334fdfee8604b570c7fb990e00221bf10e424b2f7cd247`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-aiocr@sha256:67199920aa2b981a64f873f4d82a59fcb223d622eea685cbbde12ab21d9db879`
+     - Trạng thái: `Succeeded`, Revision `wardmate-aiocr--latest` (`Healthy`, `Running`)
+     - `/api/ai-ocr/health/ready` → `HTTP 200` (`database: Healthy`)
+  4. `wardmate-iam`
+     - Tag mới: `iam-20261201-01`
+     - Digest: `sha256:3100be1d00fce9031af1ad14952eda14da76576bcd5b479181dd8395f92aa866`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-iam@sha256:fd4b79300ae345903012ad6a73e3243091b90e37ecbccdb736fd91bba33aec39`
+     - Trạng thái: `Succeeded`, Revision `wardmate-iam--latest` (`Healthy`, `Running`)
+     - `/api/iam/health/ready` → `HTTP 200` (`database: Healthy`)
+- **Việc vận hành cần làm thêm trên DB / Azure Portal:**
+  - Chạy `docs/sql/workflow-allow-multiple-specialist-consultations.sql` trên Supabase `wardmate-db` để bỏ unique index cũ `(application_id, specialist_id) WHERE status <> 'CLOSED'`.
+  - (Tuỳ chọn) Chạy 2 bước `docs/sql/workflow-calendar-closure-name-backfill.sql` (IAM → Workflow) để điền bù tên ngày nghỉ cũ.
+  - Bổ sung secret/biến `Email__Password` cho `wardmate-iam` (kiểm tra ngày 01/12 cho thấy biến này đang thiếu trong khi các biến `Email__*` khác đã có).
+
 ## PROD-RUNBOOK-1201 — Xử lý 4 mục bàn giao production (Email OTP, CCCD OCR, Chatbot NoSourceAnswer, Lịch ngày nghỉ) | 2026-12-01 23:12 (Asia/Saigon)
 
 - **Nguồn:** `C:\Users\DELL\Downloads\runbook-otp-cccd-production.md`.

@@ -1546,3 +1546,14 @@ Nguồn: ApplicationConsultation.cs, ConsultationService.cs, DispatchService.cs,
   - `dossier-assist` còn đọc hồ sơ trước khi gọi Gemini nên tổng thời gian có thể sát 170 giây.
   - Nguồn: `GeminiAssistant.cs` (`DefaultTotalTimeoutSeconds`, `TotalTimeoutSeconds`), `API/AssistantRegistration.cs`, `src/Gateways/WardMate.YarpGateway/appsettings*.json`. Test `Aiocr/AiTimeoutTests`.
 - Lịch sử: 2026-12-02 (AI-TIMEOUT-1202) thêm AI-TIMEOUT-01; sửa câu deadline 85 giây trong CHAT-QUALITY-01. Build 0/0, test 319/319; chưa deploy AIOCR, Gateway.
+
+## Chống tạo trùng bản PDF sau tiền kiểm (DOC-PDF-DEDUP-01, 05/12/2026)
+
+- **DOC-PDF-DEDUP-01 — Tái sử dụng bản PDF còn hợp lệ và khóa song song.** Trong `GeneratePdfDocumentCommandHandler` (`POST /api/v1/applications/{applicationId}/generate-pdf`), giữ mã trả về **HTTP 200** và `GeneratedDocumentDto`. Sau khi kiểm tra quyền, sở hữu và trạng thái `ReadyForDownload`:
+  - Khóa tuần tự theo `(submissionId, documentType)` qua `IDocumentDbContext.AcquirePdfGenerationLockAsync`: dùng `pg_advisory_xact_lock(hashtextextended(..., 401))` trong transaction trên PostgreSQL (an toàn khi chạy nhiều replica) và `SemaphoreSlim` theo khóa trên môi trường non-relational/InMemory.
+  - Nâng cấp mã QR cũ (`/qr-lookup` → `/pdf-redirect`) hoặc tạo QR nếu chưa có **trước** bước kiểm tra PDF sẵn có.
+  - Tính `reviewedAt = submission.ReviewedAt ?? submission.UpdatedAtUtc ?? submission.CreatedAtUtc`. Nếu đã có bản `GeneratedDocument` cùng `(ApplicationId, SubmissionId, DocumentType)` chưa xóa (`!IsDeleted`) với `CreatedAtUtc >= reviewedAt` và file trên Blob còn tồn tại (`ExistsAsync == true`), trả về ngay bản đó mà không tải DOCX, không gọi Gotenberg, không upload Blob và không thêm dòng DB.
+  - Nếu bản DB cũ trỏ tới Blob đã mất (`ExistsAsync == false`), soft-delete bản lỗi rồi render lại bản mới. Nếu cán bộ yêu cầu sửa rồi xác nhận sẵn sàng lại (`ReviewedAt` mới hơn), tạo bản PDF mới bình thường.
+  - Dọn dữ liệu trùng cũ: `docs/sql/documentform-dedup-generated-documents.sql` (idempotent, soft-delete các dòng trùng `(submission_id, document_type)` giữ lại bản `created_at` mới nhất; không đụng dòng `submission_id IS NULL` như `COMBINED_APPLICATION`).
+  - Giới hạn: nếu xóa nhầm trên DB mà chưa xóa file Blob tương ứng thì file Blob cũ vẫn tồn tại trên storage. Test: `DocumentForm/GeneratePdfDeduplicationTests`.
+- Lịch sử: 2026-12-05 (DOC-PDF-DEDUP-01) thêm DOC-PDF-DEDUP-01 và SQL `docs/sql/documentform-dedup-generated-documents.sql`. Build 0/0, test 325/325 (unit level với EF InMemory & fake Blob/Gotenberg); chưa chạy SQL trên Azure, chưa deploy DocumentForm.
