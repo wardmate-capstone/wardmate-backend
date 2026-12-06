@@ -41,6 +41,8 @@ public sealed class ShiftChangeRequest
     public DateTime ProposedEnd { get; set; }
     public string Reason { get; set; } = "";
     public string Status { get; set; } = "PENDING";
+    public DateTime? CreatedAtUtc { get; set; }
+    public Guid? LeaveId { get; set; }
     public Guid? DecidedBy { get; set; }
     public DateTime? DecidedAtUtc { get; set; }
     public string? DecisionReason { get; set; }

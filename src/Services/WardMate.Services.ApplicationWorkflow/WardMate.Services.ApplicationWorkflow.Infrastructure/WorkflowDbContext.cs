@@ -64,7 +64,12 @@ public sealed class WorkflowDbContext(DbContextOptions<WorkflowDbContext> option
         receipt.HasIndex(x=>new { x.WardCode,x.Month,x.OfficerId,x.Fingerprint }).IsUnique();
         var change=b.Entity<ShiftChangeRequest>();
         change.ToTable("officer_shift_change_requests");
+        change.Property(x => x.WardCode).HasMaxLength(50);
+        change.Property(x => x.Reason).HasMaxLength(2000);
+        change.Property(x => x.Status).HasMaxLength(20);
+        change.Property(x => x.DecisionReason).HasMaxLength(2000);
         change.HasOne<OfficerShift>().WithMany().HasForeignKey(x=>x.ShiftId).OnDelete(DeleteBehavior.Restrict);
+        change.HasOne<OfficerLeave>().WithMany().HasForeignKey(x => x.LeaveId).OnDelete(DeleteBehavior.Restrict);
         change.HasIndex(x=>x.ShiftId).IsUnique().HasFilter("status = 'PENDING'");
         draft.ToTable("officer_leave_drafts");
         draft.HasKey(x => x.Id);

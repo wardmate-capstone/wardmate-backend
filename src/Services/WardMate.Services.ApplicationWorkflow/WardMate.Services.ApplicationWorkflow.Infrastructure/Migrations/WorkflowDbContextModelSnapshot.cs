@@ -1289,6 +1289,10 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<DateTime?>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
                     b.Property<DateTime?>("DecidedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("decided_at_utc");
@@ -1298,8 +1302,13 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure.Migrations
                         .HasColumnName("decided_by");
 
                     b.Property<string>("DecisionReason")
-                        .HasColumnType("text")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
                         .HasColumnName("decision_reason");
+
+                    b.Property<Guid?>("LeaveId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("leave_id");
 
                     b.Property<Guid>("OfficerId")
                         .HasColumnType("uuid")
@@ -1327,7 +1336,8 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure.Migrations
 
                     b.Property<string>("Reason")
                         .IsRequired()
-                        .HasColumnType("text")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
                         .HasColumnName("reason");
 
                     b.Property<Guid>("ShiftId")
@@ -1336,16 +1346,21 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure.Migrations
 
                     b.Property<string>("Status")
                         .IsRequired()
-                        .HasColumnType("text")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
                         .HasColumnName("status");
 
                     b.Property<string>("WardCode")
                         .IsRequired()
-                        .HasColumnType("text")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
                         .HasColumnName("ward_code");
 
                     b.HasKey("Id")
                         .HasName("pk_officer_shift_change_requests");
+
+                    b.HasIndex("LeaveId")
+                        .HasDatabaseName("ix_officer_shift_change_requests_leave_id");
 
                     b.HasIndex("ShiftId")
                         .IsUnique()
@@ -1590,6 +1605,12 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure.Migrations
 
             modelBuilder.Entity("WardMate.Services.ApplicationWorkflow.Domain.ShiftChangeRequest", b =>
                 {
+                    b.HasOne("WardMate.Services.ApplicationWorkflow.Domain.OfficerLeave", null)
+                        .WithMany()
+                        .HasForeignKey("LeaveId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_officer_shift_change_requests_leaves_leave_id");
+
                     b.HasOne("WardMate.Services.ApplicationWorkflow.Domain.OfficerShift", null)
                         .WithMany()
                         .HasForeignKey("ShiftId")
