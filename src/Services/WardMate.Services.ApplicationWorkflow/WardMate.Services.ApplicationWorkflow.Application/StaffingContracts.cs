@@ -10,6 +10,40 @@ public sealed record LeaveDetailView(OfficerLeave Leave, bool HasSubmittedDocx, 
 public sealed record LeaveShiftImpact(Guid ShiftId, DateTime ShiftStartsAtUtc, DateTime ShiftEndsAtUtc,
     DateTime OverlapStartsAtUtc, DateTime OverlapEndsAtUtc);
 public sealed record WardShiftView(Guid OfficerId, OfficerShift[] Shifts);
+public sealed record LeaveSummaryCounts(
+    int TotalRequests,
+    int ApprovedRequests,
+    int PendingRequests,
+    int RejectedRequests,
+    int CancelledRequests,
+    int ApprovedDays,
+    double ApprovedHours);
+public sealed record OfficerLeaveStatisticsItem(
+    Guid OfficerId,
+    string? FullName,
+    int TotalRequests,
+    int ApprovedRequests,
+    int PendingRequests,
+    int RejectedRequests,
+    int CancelledRequests,
+    int ApprovedDays,
+    double ApprovedHours);
+public sealed record MonthlyLeaveStatisticsItem(
+    int Month,
+    int TotalRequests,
+    int ApprovedRequests,
+    int PendingRequests,
+    int RejectedRequests,
+    int CancelledRequests,
+    int ApprovedDays,
+    double ApprovedHours);
+public sealed record LeaveStatisticsView(
+    int Year,
+    int? Month,
+    string WardCode,
+    LeaveSummaryCounts Totals,
+    OfficerLeaveStatisticsItem[] ByOfficer,
+    MonthlyLeaveStatisticsItem[] MonthlyBreakdown);
 public interface IStaffingService
 {
     Task<WorkflowResult<OfficerShift[]>> Shifts(ReviewActor actor, DateTimeOffset from, DateTimeOffset to, CancellationToken ct);
@@ -17,6 +51,7 @@ public interface IStaffingService
     Task<WorkflowResult<OfficerShift>> CreateShift(ReviewActor actor, ShiftInput input, string token, CancellationToken ct);
     Task<WorkflowResult<OfficerShift>> CancelShift(ReviewActor actor, Guid id, StaffingReason input, CancellationToken ct);
     Task<WorkflowResult<OfficerLeave[]>> Leaves(ReviewActor actor, DateTimeOffset from, DateTimeOffset to, CancellationToken ct);
+    Task<WorkflowResult<LeaveStatisticsView>> LeaveStatistics(ReviewActor actor, int year, int? month, Guid? officerId, string token, CancellationToken ct);
     Task<WorkflowResult<LeaveDetailView>> LeaveDetail(ReviewActor actor, Guid id, CancellationToken ct);
     Task<WorkflowResult<LeaveShiftImpact[]>> ShiftImpact(ReviewActor actor, Guid id, CancellationToken ct);
     Task<WorkflowResult<OfficerLeave>> RequestLeave(ReviewActor actor, LeaveInput input, CancellationToken ct);

@@ -23,6 +23,13 @@ public sealed class StaffingController(IStaffingService service) : ReviewControl
     public Task<IActionResult> Cancel(Guid id, StaffingReason input, CancellationToken ct) => Safe(() => service.CancelShift(Actor, id, input, ct));
     [HttpGet("leaves")]
     public Task<IActionResult> Leaves([FromQuery] DateTimeOffset from, [FromQuery] DateTimeOffset to, CancellationToken ct) => Safe(() => service.Leaves(Actor, from, to, ct));
+    [HttpGet("leaves/statistics"), ProducesResponseType<LeaveStatisticsView>(200)]
+    public Task<IActionResult> LeaveStatistics([FromQuery] int year, [FromQuery] int? month, [FromQuery] Guid? officerId, CancellationToken ct)
+    {
+        var auth = Request.Headers.Authorization.ToString();
+        var token = auth.Length > 7 ? auth[7..] : "";
+        return Safe(() => service.LeaveStatistics(Actor, year, month, officerId, token, ct));
+    }
     [HttpPost("leaves"), Authorize(Policy = "workflow.leave.request")]
     public Task<IActionResult> RequestLeave(LeaveInput input, CancellationToken ct) => Safe(() => service.RequestLeave(Actor, input, ct));
     [HttpGet("leaves/{id:guid}"), ProducesResponseType<LeaveDetailView>(200)]

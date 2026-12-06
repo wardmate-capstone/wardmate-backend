@@ -72,9 +72,26 @@ public sealed class StaffingService(WorkflowDbContext db, IDispatchDirectory dir
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await StaffingLocks.Ward(db, a.WardCode!, ct);
         var start = input.StartsAt.UtcDateTime; var end = input.EndsAt.UtcDateTime;
-        if (await db.Shifts.AnyAsync(x => x.WardCode == a.WardCode && x.OfficerId == target.Id && x.CancelledAtUtc == null && x.StartsAtUtc < end && x.EndsAtUtc > start, ct) ||
+        var targetDay = ShiftDurationRules.LocalDay(start);
+        var weekStart = ShiftDurationRules.WeekStart(targetDay);
+        var weekEnd = ShiftDurationRules.WeekStart(ShiftDurationRules.InclusiveEndLocalDay(start, end)).AddDays(7);
+        var weekStartUtc = ShiftDurationRules.UtcStartOfLocalDay(weekStart);
+        var weekEndUtc = ShiftDurationRules.UtcStartOfLocalDay(weekEnd);
+        var existingShifts = await db.Shifts.AsNoTracking()
+            .Where(x => x.WardCode == a.WardCode && x.OfficerId == target.Id && x.CancelledAtUtc == null
+                && x.StartsAtUtc < weekEndUtc && x.EndsAtUtc > weekStartUtc)
+            .Select(x => new ShiftDurationRules.Interval(x.Id, x.OfficerId, x.StartsAtUtc, x.EndsAtUtc))
+            .ToArrayAsync(ct);
+        if (existingShifts.Any(x => x.StartsAtUtc < end && x.EndsAtUtc > start) ||
             await db.Leaves.AnyAsync(x => x.WardCode == a.WardCode && x.OfficerId == target.Id && x.Status == "APPROVED" && x.StartsAtUtc < end && x.EndsAtUtc > start, ct))
             return Fail<OfficerShift>(409, "overlap", "Ca làm trùng lịch hoặc nghỉ đã duyệt.");
+        var projected = existingShifts.Append(new ShiftDurationRules.Interval(Guid.Empty, target.Id, start, end)).ToArray();
+        var dailyFailure = ShiftDurationRules.CheckDailyMinimum(projected.Where(x => ShiftDurationRules.LocalDay(x.StartsAtUtc) == targetDay));
+        if (dailyFailure is { } day)
+            return Fail<OfficerShift>(400, "daily_hours_insufficient", $"Tổng thời lượng ca làm trong ngày {day.Day:dd/MM/yyyy} phải đạt ít nhất 8 giờ.");
+        var weeklyFailure = ShiftDurationRules.CheckWeeklyMaximum(projected, ShiftDurationRules.CoveredWeeks(start, end));
+        if (weeklyFailure is { } week)
+            return Fail<OfficerShift>(400, "weekly_hours_exceeded", $"Tổng thời lượng ca làm trong tuần từ {week.WeekStart:dd/MM/yyyy} đến {week.WeekStart.AddDays(6):dd/MM/yyyy} không được vượt quá 48 giờ.");
         var item = new OfficerShift { OfficerId = target.Id, WardCode = a.WardCode!, StartsAtUtc = start, EndsAtUtc = end, CreatedBy = a.Id, CreatedAtUtc = clock.GetUtcNow().UtcDateTime };
         db.Shifts.Add(item);
         WorkflowOutboxCapture.Staffing(db,item.WardCode,item.Id,item.OfficerId,"SHIFT_CHANGED",false,item.CreatedAtUtc);
@@ -99,6 +116,49 @@ public sealed class StaffingService(WorkflowDbContext db, IDispatchDirectory dir
         if (!Manager(a) && !Officer(a)) return Fail<OfficerLeave[]>(403, "forbidden", "Không có quyền xem nghỉ phép.");
         if (!Range(from, to)) return Fail<OfficerLeave[]>(400, "invalid_range", "Khoảng thời gian phải tăng dần, tối đa 93 ngày.");
         return WorkflowResult<OfficerLeave[]>.Ok(await db.Leaves.AsNoTracking().Where(x => x.WardCode == a.WardCode && (a.IsManager || x.OfficerId == a.Id) && x.StartsAtUtc < to.UtcDateTime && x.EndsAtUtc > from.UtcDateTime).OrderBy(x => x.StartsAtUtc).ToArrayAsync(ct));
+    }
+    public async Task<WorkflowResult<LeaveStatisticsView>> LeaveStatistics(ReviewActor a, int year, int? month, Guid? officerId, string token, CancellationToken ct)
+    {
+        if (!Manager(a) && !Officer(a)) return Fail<LeaveStatisticsView>(403, "forbidden", "Không có quyền xem thống kê nghỉ phép.");
+        if (year is < 2000 or > 2100 || month is < 1 or > 12)
+            return Fail<LeaveStatisticsView>(400, "invalid_period", "Năm phải từ 2000–2100, tháng từ 1–12.");
+        if (!a.IsManager && officerId.HasValue && officerId.Value != a.Id)
+            return Fail<LeaveStatisticsView>(403, "forbidden", "Cán bộ chỉ được xem thống kê nghỉ phép của chính mình.");
+
+        var localStart = month.HasValue ? new DateOnly(year, month.Value, 1) : new DateOnly(year, 1, 1);
+        var localEnd = month.HasValue ? localStart.AddMonths(1) : localStart.AddYears(1);
+        var periodStartUtc = ShiftDurationRules.UtcStartOfLocalDay(localStart);
+        var periodEndUtc = ShiftDurationRules.UtcStartOfLocalDay(localEnd);
+
+        var targetOfficerId = a.IsManager ? officerId : a.Id;
+        IReadOnlyDictionary<Guid, string?> names;
+        Guid[] baseIds;
+        if (a.IsManager)
+        {
+            var directoryOfficers = (await directory.Officers(token, ct))
+                .Where(x => x.WardCode == a.WardCode && x.Roles.Contains("FRONT_DESK_OFFICER") && !x.Roles.Contains("MANAGER"))
+                .ToArray();
+            names = directoryOfficers.ToDictionary(x => x.Id, x => x.FullName);
+            baseIds = officerId.HasValue ? [officerId.Value] : directoryOfficers.Select(x => x.Id).ToArray();
+        }
+        else
+        {
+            names = new Dictionary<Guid, string?> { [a.Id] = a.FullName };
+            baseIds = [a.Id];
+        }
+
+        var leaves = await db.Leaves.AsNoTracking()
+            .Where(x => x.WardCode == a.WardCode
+                && (!targetOfficerId.HasValue || x.OfficerId == targetOfficerId.Value)
+                && x.StartsAtUtc < periodEndUtc && x.EndsAtUtc > periodStartUtc)
+            .OrderBy(x => x.StartsAtUtc)
+            .ToArrayAsync(ct);
+
+        if (a.IsManager && officerId.HasValue && !names.ContainsKey(officerId.Value) && leaves.Length == 0)
+            return Fail<LeaveStatisticsView>(404, "not_found", "Không tìm thấy cán bộ trong phường.");
+
+        return WorkflowResult<LeaveStatisticsView>.Ok(
+            LeaveStatisticsCalculator.Compute(year, month, a.WardCode!, leaves, names, baseIds));
     }
     public async Task<WorkflowResult<LeaveDetailView>> LeaveDetail(ReviewActor a, Guid id, CancellationToken ct)
     {
