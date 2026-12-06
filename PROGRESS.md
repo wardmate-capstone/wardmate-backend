@@ -3,6 +3,46 @@
 
 # WardMate — Nhật ký phát triển
 
+## STAFFING-LEAVE-AND-SHIFT-RULES-1207 — Ràng buộc giờ ca làm, xin nghỉ theo ca và thống kê nghỉ phép | 2026-12-07 00:15 (Asia/Saigon)
+
+- **Phạm vi thực hiện (chỉ Backend theo xác nhận chủ dự án):**
+  1. **Validation giờ ca làm (`ShiftDurationRules`):**
+     - Thêm `ShiftDurationRules` (`ApplicationWorkflow.Application`): chuẩn hóa ngày Việt Nam (`UTC+07:00`), tuần Thứ Hai–Chủ Nhật.
+     - `StaffingService.CreateShift` (`POST /api/v1/staffing/shifts`) và `MonthlyScheduleService.Conflicts` (`Preview`/`Draft`/`Publish`): kiểm tra tổng thời lượng các ca hoạt động trong ngày có ca làm **>= 8 giờ** (`400 staffing.daily_hours_insufficient` hoặc `DAILY_HOURS_INSUFFICIENT:...`) và tổng giờ làm trong tuần **<= 48 giờ** (`400 staffing.weekly_hours_exceeded` hoặc `WEEKLY_HOURS_EXCEEDED:...`, tính cả ca ở tuần giao thoa tháng khác). Ngày không bị thay đổi so với lịch chính thức được giữ nguyên để không chặn sửa lịch khi có ca quá khứ hoặc ca đã duyệt nghỉ phép.
+  2. **Chuyển `/api/v1/staffing/shift-change-requests` thành xin nghỉ theo ca làm trong ngày:**
+     - `WardSchedule.ShiftChangeRequest`: thêm `CreatedAtUtc` và `LeaveId` (FK tới `OfficerLeave`).
+     - `MonthlySchedulesController` & `MonthlyScheduleService`:
+       - `POST /api/v1/staffing/shift-change-requests`: bỏ yêu cầu `startsAt`/`endsAt` mới; cán bộ gửi `{ shiftId, expectedVersion, reason }` cho ca tương lai (không bắt buộc Word kể cả khi phường bật `wordRequired`), chặn trùng yêu cầu `PENDING` hoặc đơn `OfficerLeave` đang `PENDING`/`APPROVED`.
+       - `POST /api/v1/staffing/shift-change-requests/{id}/decision`: mở policy `workflow.staffing.decide` cho phép cán bộ chủ đơn tự hủy `CANCELLED` khi còn `PENDING` (giữ nguyên ca làm), Manager `APPROVED`/`REJECTED`. Khi Manager `APPROVED`, trong cùng giao dịch vừa hủy `OfficerShift` (`CancelledAtUtc`, `Version++`) vừa tạo `OfficerLeave` (`APPROVED`) + `OfficerLeaveDecision` gắn `leaveId`.
+       - `GET /api/v1/staffing/shift-change-requests`: hỗ trợ lọc tùy chọn `?status=PENDING|APPROVED|REJECTED|CANCELLED`.
+     - `NotificationInboxWorker` (`AnalyticsSystem`): cập nhật nội dung thông báo `SHIFT_CHANGE_REQUESTED` / `SHIFT_CHANGE_DECIDED` sang xin nghỉ theo ca làm.
+  3. **API thống kê lịch nghỉ của cán bộ theo tháng và theo năm:**
+     - `GET /api/v1/staffing/leaves/statistics?year={2000..2100}&month={1..12}&officerId={uuid}` (`workflow.staffing.read`): cả `MANAGER` và `FRONT_DESK_OFFICER` đều gọi được. Cán bộ chỉ xem của chính mình (`403 staffing.forbidden` nếu truyền `officerId` khác); Manager xem toàn phường (bao gồm cán bộ chưa phát sinh nghỉ qua IAM) hoặc lọc theo `officerId` thuộc phường (`404 staffing.not_found` nếu ngoài phạm vi).
+     - `LeaveStatisticsCalculator`: cắt đúng phần thời gian nghỉ `APPROVED` giao với tháng/năm theo `UTC+07:00`, khử trùng `approvedDays` khi một ngày có nhiều ca nghỉ, trả thêm `monthlyBreakdown` 12 tháng khi `month == null`.
+- **Đường dẫn tạo mới / thay đổi:**
+  - Tạo mới: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/ShiftDurationRules.cs`
+  - Tạo mới: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/LeaveStatisticsCalculator.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Domain/WardSchedule.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/MonthlyScheduleContracts.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/StaffingContracts.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/WorkflowDbContext.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/StaffingService.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/MonthlyScheduleService.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.API/Controllers/MonthlySchedulesController.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.API/Controllers/StaffingController.cs`
+  - Sửa: `src/Services/WardMate.Services.AnalyticsSystem/WardMate.Services.AnalyticsSystem.Infrastructure/NotificationInboxWorker.cs`
+  - Tạo mới migration: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/Migrations/20261206171124_ShiftLeaveRequestsUpdate.cs` (+ `.Designer.cs`, cập nhật `WorkflowDbContextModelSnapshot.cs`)
+  - Tạo mới SQL: `docs/sql/workflow-shift-leave-requests.sql`
+  - Tạo mới tài liệu bàn giao FE: `docs/fe-handoff-2026-12-07.md`
+  - Tạo mới test: `tests/WardMate.UnitTests/Workflow/ShiftDurationValidationTests.cs` (+6), `tests/WardMate.UnitTests/Workflow/ShiftLeaveRequestTests.cs` (+3), `tests/WardMate.UnitTests/Workflow/LeaveStatisticsTests.cs` (+2)
+  - Sửa tài liệu: `docs/api-guide.md`, `docs/system-constraints.md`, `PROGRESS.md`
+- **Kiểm tra:**
+  - `dotnet build WardMate.sln -c Release -warnaserror --no-restore --disable-build-servers -m:1`: **0 errors, 0 warnings**
+  - `dotnet test WardMate.sln -c Release --no-build --disable-build-servers -m:1`: **336/336 passed** (0 failed, 0 skipped; +11 test mới ở unit level dùng EF InMemory & fake `IDispatchDirectory`, chưa chạy PostgreSQL/HTTP/RabbitMQ thật).
+- **Lưu ý triển khai & Frontend:**
+  - Cần chạy `docs/sql/workflow-shift-leave-requests.sql` trên DB Workflow (Supabase) và deploy lại `wardmate-application-workflow` + `wardmate-analytics-system` khi phát hành.
+  - Frontend chưa sửa trong đợt này: FE (`workSchedules.ts`, `ShiftChangesView.tsx`, `MonthlyScheduleView.tsx`) cần đổi payload `POST /shift-change-requests` từ `{ shiftId, expectedVersion, startsAt, endsAt, reason }` sang `{ shiftId, expectedVersion, reason }`, bỏ ô chọn giờ mới và bổ sung nút Hủy cho đơn `PENDING` của cán bộ, cùng màn hình/tab gọi `GET /api/v1/staffing/leaves/statistics`.
+
 ## DEPLOY-AZURE-1205 — Deploy DocumentForm chống tạo trùng bản PDF (DOC-PDF-DEDUP-01) lên Azure | 2026-12-05 21:19 (Asia/Saigon)
 
 - **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `1486c29`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, cập nhật `wardmate-documentform` trên `rg-wardmate` theo đúng `docs/antigravity-azure-runbook.md`.

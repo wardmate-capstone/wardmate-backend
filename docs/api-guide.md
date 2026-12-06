@@ -31,13 +31,14 @@
 | GET /week-pattern | Manager đọc version và entries của mẫu tuần. Phiên bản 0 nếu phường chưa lưu. |
 | PUT /week-pattern | Manager gửi `{expectedVersion,entries:[{day,start,end,officerId}]}`; day theo .NET DayOfWeek (0 Chủ nhật), start/end là giờ địa phương. Tối đa 200 dòng. 409 thì tải lại. |
 | GET /schedules/{month}/preview | Manager xem trước ca từ mẫu tuần; thêm `copyFrom=2026-11-01` để sao chép theo ngày trong tháng. Trả slots, closures, conflicts, baseFingerprint; chưa ghi ca. |
-| PUT /schedules/{month}/draft | Manager gửi `{expectedVersion,baseFingerprint,slots,reason}`; mỗi slot có shiftId, officerId, startsAt, endsAt, shiftVersion. Dùng ID ổn định từ preview hoặc UUID mới khi thêm ca, giữ ID/version ca cũ. Gửi toàn bộ danh sách dự kiến; tối đa 500 ca. Ca cũ bị bỏ khỏi danh sách sẽ được hủy lúc công bố. |
-| POST /schedules/{month}/publish | JSON `{revisionId,expectedVersion,allowClosure,reason}`. Manager kiểm tra preview trước khi gửi. 200 khi cả đợt đã ghi; 409 nếu ca/nghỉ/phiên bản đã đổi, 422 khi cán bộ không đủ điều kiện. |
+| PUT /schedules/{month}/draft | Manager gửi `{expectedVersion,baseFingerprint,slots,reason}`; mỗi slot có shiftId, officerId, startsAt, endsAt, shiftVersion. Dùng ID ổn định từ preview hoặc UUID mới khi thêm ca, giữ ID/version ca cũ. Gửi toàn bộ danh sách dự kiến; tối đa 500 ca. Ngày có ca bị thêm/sửa phải đủ tổng >= 8 giờ và tuần Thứ Hai–Chủ Nhật (UTC+7) không quá 48 giờ; ngày không sửa (ví dụ còn lại sau khi duyệt nghỉ 1 ca) được giữ nguyên. Ca cũ bị bỏ khỏi danh sách sẽ được hủy lúc công bố. |
+| POST /schedules/{month}/publish | JSON `{revisionId,expectedVersion,allowClosure,reason}`. Manager kiểm tra preview trước khi gửi. 200 khi cả đợt đã ghi; 409 nếu ca/nghỉ/phiên bản/xung đột giờ làm (8h/ngày, 48h/tuần) phát sinh, 422 khi cán bộ không đủ điều kiện. |
 | GET /schedules/{month}/history | Manager xem revision PUBLISHED và BASELINE của ca có sẵn lúc migrate. BASELINE có actorId rỗng (UUID toàn 0) vì không phải lần công bố của người dùng. |
 | POST /schedules/{month}/confirm | Cán bộ gửi `{fingerprint}` từ baseFingerprint của **lịch cá nhân**. Trả biên nhận; gửi lại cùng lịch không nhân đôi. 409 thì tải lại. |
-| GET /shift-change-requests | Manager xem trong phường; cán bộ xem của mình; page/pageSize như danh sách nháp. |
-| POST /shift-change-requests | Cán bộ gửi `{shiftId,expectedVersion,startsAt,endsAt,reason}` của ca tương lai. Trả yêu cầu PENDING. Ca cũ còn hiệu lực. |
-| POST /shift-change-requests/{id}/decision | Manager gửi `{decision,reason}`, decision là APPROVED hoặc REJECTED. Duyệt sẽ kiểm tra lại người, ca gốc, nghỉ và ngày đóng cửa; xung đột trả 409, FE đọc lại yêu cầu. |
+| GET /shift-change-requests | Danh sách **yêu cầu xin nghỉ theo ca làm** (`page`, `pageSize`, tùy chọn `status` = `PENDING`\|`APPROVED`\|`REJECTED`\|`CANCELLED`). Manager xem cả phường; cán bộ chỉ xem của mình. |
+| POST /shift-change-requests | Cán bộ gửi yêu cầu **xin nghỉ theo ca làm** trong ngày bằng `{shiftId,expectedVersion,reason}` của ca tương lai (không cần file Word kể cả khi phường bật `wordRequired`). Trả yêu cầu `PENDING`. Chặn trùng ca đang chờ hoặc đã có đơn nghỉ phép giao nhau. |
+| POST /shift-change-requests/{id}/decision | Manager gửi `{decision,reason}` (`APPROVED` hoặc `REJECTED`); cán bộ chủ đơn gửi `{decision:"CANCELLED",reason}` khi đơn còn `PENDING`. Khi Manager duyệt `APPROVED`: trong cùng giao dịch sẽ **hủy ca làm** đó (`CancelledAtUtc`) và **tạo `OfficerLeave` trạng thái `APPROVED`** khớp giờ ca (liên kết `leaveId`), đồng thời giữ lịch ngày đó hợp lệ khi chỉnh sửa các ngày khác. |
+| GET /leaves/statistics | Thống kê lịch nghỉ theo tháng hoặc theo năm (`year=2026`, tùy chọn `month=1..12`, tùy chọn `officerId` cho Manager). Cán bộ chỉ xem số liệu của chính mình (`403` nếu truyền `officerId` khác); Manager xem toàn phường (hoặc lọc 1 cán bộ) kèm `monthlyBreakdown` 12 tháng khi xem theo năm. |
 
 Cho FE: 401 đăng nhập lại, 403 kiểm tra quyền, 404 kiểm tra đúng ID và phạm vi, 409 tải lại version và giữ nội dung người dùng. Với 503 không thông báo đã lưu/nộp. `POST /leaves` cũ trả 409 `staffing.word_required` khi phường đã bật Word bắt buộc. Quyết định và lịch sử nghỉ dùng API cũ. Thông báo staffing là SYSTEM_ALERT trong ứng dụng, không giả lập đường dẫn đến hồ sơ công dân.
 
@@ -4747,7 +4748,7 @@ Quyền đọc chung: `workflow.staffing.read`. Quyền quản lý: `workflow.st
 - **Method & Route:** `POST /api/v1/staffing/shifts`
 - **Ai dùng:** Manager có `workflow.staffing.manage`.
 - **Body:** `{ officerId: Guid, startsAt: ISO8601, endsAt: ISO8601 }`.
-- **Kiểm tra nghiệp vụ:** Thời gian bắt đầu ở tương lai; thời lượng ca từ 1 phút đến 24 giờ; không trùng ca làm việc khác hoặc khoảng nghỉ đã duyệt của cùng cán bộ; cán bộ thuộc phường quản lý.
+- **Kiểm tra nghiệp vụ:** Thời gian bắt đầu ở tương lai; thời lượng ca từ 1 phút đến 24 giờ; tổng thời lượng các ca hoạt động của cán bộ trong ngày bắt đầu (giờ Việt Nam `UTC+07:00`) phải **>= 8 giờ** (`400 staffing.daily_hours_insufficient`) và tổng giờ làm trong tuần Thứ Hai–Chủ Nhật không vượt quá **48 giờ** (`400 staffing.weekly_hours_exceeded`); không trùng ca làm việc khác hoặc khoảng nghỉ đã duyệt của cùng cán bộ (`409 staffing.overlap`); cán bộ thuộc phường quản lý (`422 staffing.officer_ineligible`).
 - **Kết quả 200:** `OfficerShift` đã tạo.
 
 #### 7. Hủy ca làm việc
@@ -4784,6 +4785,17 @@ Quyền đọc chung: `workflow.staffing.read`. Quyền quản lý: `workflow.st
 - **Method & Route:** `GET /api/v1/staffing/leaves/{id}/history`
 - **Mục đích:** Xem các bước phê duyệt/thay đổi trạng thái của yêu cầu nghỉ phép.
 - **Kết quả 200:** Mảng `OfficerLeaveDecision[]` `{ id, leaveId, actorId, version, fromStatus, toStatus, reason, createdAtUtc }`.
+
+#### 12b. Thống kê lịch nghỉ của cán bộ theo tháng và theo năm
+- **Method & Route:** `GET /api/v1/staffing/leaves/statistics?year={2000..2100}&month={1..12}&officerId={uuid}`
+- **Ai dùng:** Cả Manager và Cán bộ (`workflow.staffing.read`).
+  - **Cán bộ:** chỉ xem thống kê của chính mình; nếu truyền `officerId` khác mình trả `403 staffing.forbidden`.
+  - **Manager:** mặc định xem tổng hợp toàn phường và từng cán bộ trong phường (bao gồm cả cán bộ chưa phát sinh nghỉ); có thể truyền `officerId` để lọc 1 cán bộ thuộc phường (`404 staffing.not_found` nếu không thuộc phường).
+- **Cách dùng & tham số:**
+  - `year` (bắt buộc, `2000–2100`).
+  - `month` (tùy chọn, `1–12`): truyền vào để xem thống kê theo tháng; bỏ trống để xem thống kê cả năm kèm chi tiết 12 tháng (`monthlyBreakdown`).
+- **Kết quả 200:** `LeaveStatisticsView` `{ year, month, wardCode, totals, byOfficer, monthlyBreakdown }` với số đơn theo từng trạng thái (`totalRequests`, `approvedRequests`, `pendingRequests`, `rejectedRequests`, `cancelledRequests`), `approvedDays` (số ngày có phép `APPROVED` theo `UTC+07:00`, không đếm trùng khi nhiều ca nghỉ cùng ngày) và `approvedHours` (cắt đúng phần thời gian giao với tháng/năm).
+- **Lỗi thường gặp:** `400 staffing.invalid_period`, `403 staffing.forbidden`, `404 staffing.not_found`, `503 staffing.iam_unavailable`.
 
 ---
 
