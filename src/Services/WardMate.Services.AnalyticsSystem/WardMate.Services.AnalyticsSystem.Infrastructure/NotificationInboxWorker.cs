@@ -127,8 +127,8 @@ public sealed class NotificationInboxWorker(IServiceScopeFactory scopes, IConfig
                             "CONSULTATION_CLOSED"=>"Manager đã kết luận yêu cầu tham vấn.",
                             "LEAVE_SUBMITTED"=>"Có đơn nghỉ mới cần xem xét.",
                             "LEAVE_DECIDED"=>"Trạng thái đơn nghỉ đã thay đổi.",
-                            "SHIFT_CHANGE_REQUESTED"=>"Có đề nghị đổi giờ ca cần xem xét.",
-                            "SHIFT_CHANGE_DECIDED"=>"Đề nghị đổi giờ ca đã có kết quả.",
+                            "SHIFT_CHANGE_REQUESTED"=>"Có đơn xin nghỉ theo ca cần xem xét.",
+                            "SHIFT_CHANGE_DECIDED"=>"Đơn xin nghỉ theo ca đã có kết quả.",
                             _=>"Lịch trực của bạn đã thay đổi."
                         }, CreatedAt=e.OccurredAt};
                     db.Notifications.Add(notification);

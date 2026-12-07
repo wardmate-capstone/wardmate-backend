@@ -61,7 +61,7 @@ public static class AssistantRegistration
         // Daily Gemini limits and ai_request_logs (no prompt/answer content is stored).
         services.AddHttpContextAccessor();
         services.AddScoped<IAiUsage, AiUsageService>();
-        services.AddHttpClient<GeminiAssistant>(h => { h.Timeout = TimeSpan.FromSeconds(90); h.MaxResponseContentBufferSize = 1024 * 1024; })
+        services.AddHttpClient<GeminiAssistant>(h => { h.Timeout = TimeSpan.FromSeconds(GeminiAssistant.HttpClientTimeoutSeconds); h.MaxResponseContentBufferSize = 1024 * 1024; })
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<ICccdExtractionService>(s => s.GetRequiredService<GeminiAssistant>());
         services.AddScoped<IDocumentPreValidationService>(s => s.GetRequiredService<GeminiAssistant>());
@@ -70,7 +70,7 @@ public static class AssistantRegistration
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         // AI-OFFICER-ASSIST-01: dossier review for the assigned officer.
         services.AddScoped<IDossierReviewer>(s => s.GetRequiredService<GeminiAssistant>());
-        services.AddHttpClient<IDossierSource, DossierSource>(h => { h.Timeout = TimeSpan.FromSeconds(90); h.MaxResponseContentBufferSize = 2 * 1024 * 1024; })
+        services.AddHttpClient<IDossierSource, DossierSource>(h => { h.Timeout = TimeSpan.FromSeconds(GeminiAssistant.HttpClientTimeoutSeconds); h.MaxResponseContentBufferSize = 2 * 1024 * 1024; })
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         // Knowledge base (TASK-28): sources, import and chunking; embeddings/vector search come with TASK-29.
         services.TryAddSingleton(TimeProvider.System);

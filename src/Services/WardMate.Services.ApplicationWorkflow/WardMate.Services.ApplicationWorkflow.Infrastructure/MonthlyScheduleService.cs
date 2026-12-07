@@ -111,9 +111,11 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
         if(slots.Any(x=>x==null || x.ShiftId==Guid.Empty || x.OfficerId==Guid.Empty || !Range(x.StartsAt,x.EndsAt) ||
             LocalDay(x.StartsAt)<month || LocalDay(x.StartsAt)>=month.AddMonths(1)) || slots.Select(x=>x.ShiftId).Distinct().Count()!=slots.Length)
         { errors.Add("INVALID_SLOT");return errors; }
+        var firstWeekStart = ShiftDurationRules.WeekStart(month);
+        var lastWeekEnd = ShiftDurationRules.WeekStart(month.AddMonths(1).AddDays(-1)).AddDays(7);
         var outside=await db.Shifts.AsNoTracking().Where(x=>x.WardCode==ward && x.CancelledAtUtc==null &&
             (x.StartsAtUtc<Utc(month,default) || x.StartsAtUtc>=Utc(month.AddMonths(1),default)) &&
-            x.EndsAtUtc>Utc(month,default) && x.StartsAtUtc<Utc(month.AddMonths(1).AddDays(1),default)).ToArrayAsync(ct);
+            x.EndsAtUtc>Utc(firstWeekStart,default) && x.StartsAtUtc<Utc(lastWeekEnd,default)).ToArrayAsync(ct);
         var leaves=await db.Leaves.AsNoTracking().Where(x=>x.WardCode==ward && x.Status=="APPROVED" &&
             x.EndsAtUtc>Utc(month,default) && x.StartsAtUtc<Utc(month.AddMonths(1).AddDays(1),default)).ToArrayAsync(ct);
         foreach(var s in slots)
@@ -126,7 +128,61 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
                 errors.Add($"PAST_OR_APPROVED_LEAVE:{s.ShiftId}");
         }
         if(current.Any(s=>s.StartsAt<=Now && !slots.Contains(s))) errors.Add("PAST_SHIFT_CHANGED");
+        ValidateShiftDurationRules(slots, current, outside, errors);
         return errors;
+    }
+
+    private static void ValidateShiftDurationRules(
+        ScheduleSlot[] slots,
+        ScheduleSlot[] current,
+        OfficerShift[] outside,
+        List<string> errors)
+    {
+        static bool SameDaySlots(IEnumerable<ScheduleSlot> a, IEnumerable<ScheduleSlot> b)
+        {
+            var left = a.OrderBy(x => x.StartsAt).ThenBy(x => x.EndsAt).ThenBy(x => x.ShiftId).ToArray();
+            var right = b.OrderBy(x => x.StartsAt).ThenBy(x => x.EndsAt).ThenBy(x => x.ShiftId).ToArray();
+            return left.Length == right.Length && left.Zip(right).All(p =>
+                p.First.ShiftId == p.Second.ShiftId &&
+                p.First.StartsAt.UtcDateTime == p.Second.StartsAt.UtcDateTime &&
+                p.First.EndsAt.UtcDateTime == p.Second.EndsAt.UtcDateTime);
+        }
+
+        var currentByOfficerDay = current.ToLookup(s => (s.OfficerId, Day: LocalDay(s.StartsAt)));
+        var slotsByOfficerDay = slots.ToLookup(s => (s.OfficerId, Day: LocalDay(s.StartsAt)));
+        foreach (var group in slotsByOfficerDay)
+        {
+            // Giữ nguyên các ngày không bị sửa (ví dụ ca quá khứ hoặc ngày đã có ca nghỉ được duyệt)
+            if (SameDaySlots(group, currentByOfficerDay[group.Key])) continue;
+            var failure = ShiftDurationRules.CheckDailyMinimum(
+                group.Select(s => new ShiftDurationRules.Interval(s.ShiftId, s.OfficerId, s.StartsAt.UtcDateTime, s.EndsAt.UtcDateTime)));
+            if (failure is { } day) errors.Add($"DAILY_HOURS_INSUFFICIENT:{group.Key.OfficerId}:{day.Day:yyyy-MM-dd}");
+        }
+
+        var slotsByOfficer = slots.ToLookup(s => s.OfficerId);
+        var currentSet = current
+            .Select(c => (c.ShiftId, c.OfficerId, Start: c.StartsAt.UtcDateTime, End: c.EndsAt.UtcDateTime))
+            .ToHashSet();
+        var outsideByOfficer = outside.ToLookup(o => o.OfficerId);
+        foreach (var group in slotsByOfficer)
+        {
+            var officerId = group.Key;
+            var changedSlots = group
+                .Where(s => !currentSet.Contains((s.ShiftId, s.OfficerId, s.StartsAt.UtcDateTime, s.EndsAt.UtcDateTime)))
+                .ToArray();
+            if (changedSlots.Length == 0) continue;
+            var affectedWeeks = changedSlots
+                .SelectMany(s => ShiftDurationRules.CoveredWeeks(s.StartsAt.UtcDateTime, s.EndsAt.UtcDateTime))
+                .Distinct();
+            var allOfficerShifts = group
+                .Select(s => new ShiftDurationRules.Interval(s.ShiftId, s.OfficerId, s.StartsAt.UtcDateTime, s.EndsAt.UtcDateTime))
+                .Concat(outsideByOfficer[officerId].Select(o => new ShiftDurationRules.Interval(o.Id, o.OfficerId, o.StartsAtUtc, o.EndsAtUtc)));
+            foreach (var weekStart in affectedWeeks.OrderBy(x => x))
+            {
+                if (ShiftDurationRules.CheckWeeklyMaximum(allOfficerShifts, [weekStart]) is not null)
+                    errors.Add($"WEEKLY_HOURS_EXCEEDED:{officerId}:{weekStart:yyyy-MM-dd}");
+            }
+        }
     }
     public async Task<WorkflowResult<object>> Draft(ReviewActor a,DateOnly month,ScheduleDraftInput input,CancellationToken ct)
     {
@@ -204,54 +260,70 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
         if(receipt==null){receipt=new OfficerScheduleReceipt {WardCode=a.WardCode!,OfficerId=a.Id,Month=month,Fingerprint=hash,ConfirmedAtUtc=Now};db.ScheduleReceipts.Add(receipt);await db.SaveChangesAsync(ct);}
         await tx.CommitAsync(ct);return Ok(receipt);
     }
-    public async Task<WorkflowResult<object>> Changes(ReviewActor a,int page,int pageSize,CancellationToken ct)
+    public async Task<WorkflowResult<object>> Changes(ReviewActor a,int page,int pageSize,CancellationToken ct,string? status=null)
     {
         if(!Manager(a) && !Officer(a)) return Forbidden();
         if(page is <1 or >100000 || pageSize is <1 or >100) return Fail(400,"page","Phân trang không hợp lệ.");
-        var q=db.ShiftChanges.AsNoTracking().Where(x=>x.WardCode==a.WardCode && (a.IsManager || x.OfficerId==a.Id));
-        return Ok(new ChangePage(await q.OrderBy(x=>x.OriginalStart).ThenBy(x=>x.Id).Skip((page-1)*pageSize).Take(pageSize).ToArrayAsync(ct),page,pageSize,await q.CountAsync(ct)));
+        if(status is not null && status is not ("PENDING" or "APPROVED" or "REJECTED" or "CANCELLED"))
+            return Fail(400,"invalid_status","Trạng thái hợp lệ: PENDING, APPROVED, REJECTED, CANCELLED.");
+        var q=db.ShiftChanges.AsNoTracking().Where(x=>x.WardCode==a.WardCode && (a.IsManager || x.OfficerId==a.Id) && (status==null || x.Status==status));
+        return Ok(new ChangePage(await q.OrderByDescending(x=>x.CreatedAtUtc ?? x.OriginalStart).ThenBy(x=>x.OriginalStart).ThenBy(x=>x.Id).Skip((page-1)*pageSize).Take(pageSize).ToArrayAsync(ct),page,pageSize,await q.CountAsync(ct)));
     }
     public async Task<WorkflowResult<object>> RequestChange(ReviewActor a,ChangeShiftInput input,CancellationToken ct)
     {
         if(!Officer(a)) return Forbidden();
-        if(!Range(input.StartsAt,input.EndsAt) || input.StartsAt<=Now || !Reason(input.Reason)) return Fail(400,"invalid_input","Kiểm tra thời gian mới và lý do.");
+        if(input.ShiftId==Guid.Empty || !Reason(input.Reason)) return Fail(400,"invalid_input","Kiểm tra mã ca làm và lý do xin nghỉ.");
         await using var tx=await db.Database.BeginTransactionAsync(ct);await StaffingLocks.Ward(db,a.WardCode!,ct);
         var shift=await db.Shifts.SingleOrDefaultAsync(x=>x.Id==input.ShiftId && x.WardCode==a.WardCode && x.OfficerId==a.Id,ct);
         if(shift==null) return Fail(404,"not_found","Không tìm thấy ca của bạn.");
         if(shift.CancelledAtUtc.HasValue || shift.Version!=input.ExpectedVersion || shift.StartsAtUtc<=Now ||
-            await db.ShiftChanges.AnyAsync(x=>x.ShiftId==shift.Id && x.Status=="PENDING",ct)) return Conflict();
+            await db.ShiftChanges.AnyAsync(x=>x.ShiftId==shift.Id && x.Status=="PENDING",ct) ||
+            await db.Leaves.AnyAsync(x=>x.WardCode==a.WardCode && x.OfficerId==a.Id && (x.Status=="PENDING" || x.Status=="APPROVED") &&
+                x.StartsAtUtc<shift.EndsAtUtc && x.EndsAtUtc>shift.StartsAtUtc,ct)) return Conflict();
         var row=new ShiftChangeRequest {ShiftId=shift.Id,OfficerId=a.Id,WardCode=a.WardCode!,OriginalVersion=shift.Version,OriginalStart=shift.StartsAtUtc,
-            OriginalEnd=shift.EndsAtUtc,ProposedStart=input.StartsAt.UtcDateTime,ProposedEnd=input.EndsAt.UtcDateTime,Reason=input.Reason.Trim()};
+            OriginalEnd=shift.EndsAtUtc,ProposedStart=shift.StartsAtUtc,ProposedEnd=shift.EndsAtUtc,Reason=input.Reason.Trim(),CreatedAtUtc=Now};
         db.ShiftChanges.Add(row);
         WorkflowOutboxCapture.Staffing(db,a.WardCode!,row.Id,a.Id,"SHIFT_CHANGE_REQUESTED",true,Now);
         await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return Ok(row);
     }
     public async Task<WorkflowResult<object>> DecideChange(ReviewActor a,Guid id,DecideShift input,string token,CancellationToken ct)
     {
-        if(!Manager(a)) return Forbidden();
-        if(input.Decision is not ("APPROVED" or "REJECTED") || !Reason(input.Reason)) return Fail(400,"invalid_input","Cần quyết định và lý do.");
+        if(!Manager(a) && !Officer(a)) return Forbidden();
+        if(input.Decision is not ("APPROVED" or "REJECTED" or "CANCELLED") || !Reason(input.Reason)) return Fail(400,"invalid_input","Cần quyết định và lý do hợp lệ.");
+        if(!a.IsManager && input.Decision!="CANCELLED") return Forbidden();
         var officers=input.Decision=="APPROVED"?await directory.Officers(token,ct):[];
-        await using var tx=await db.Database.BeginTransactionAsync(ct);await CalendarLocks.Read(db,ct);await StaffingLocks.Ward(db,a.WardCode!,ct);
-        var change=await db.ShiftChanges.SingleOrDefaultAsync(x=>x.Id==id && x.WardCode==a.WardCode,ct);
+        await using var tx=await db.Database.BeginTransactionAsync(ct);await StaffingLocks.Ward(db,a.WardCode!,ct);
+        var change=await db.ShiftChanges.SingleOrDefaultAsync(x=>x.Id==id && x.WardCode==a.WardCode && (a.IsManager || x.OfficerId==a.Id),ct);
         if(change==null) return Fail(404,"not_found","Không tìm thấy yêu cầu.");
+        if(!a.IsManager && (change.OfficerId!=a.Id || input.Decision!="CANCELLED")) return Forbidden();
+        if(a.IsManager && input.Decision=="CANCELLED") return Fail(400,"invalid_input","Manager sử dụng APPROVED hoặc REJECTED.");
         if(change.Status!="PENDING") return Conflict();
         if(input.Decision=="APPROVED")
         {
             var s=await db.Shifts.SingleAsync(x=>x.Id==change.ShiftId,ct);
             if(s.Version!=change.OriginalVersion || s.OfficerId!=change.OfficerId || s.CancelledAtUtc!=null || s.StartsAtUtc<=Now ||
-                change.ProposedStart<=Now || s.StartsAtUtc!=change.OriginalStart || s.EndsAtUtc!=change.OriginalEnd) return Conflict();
+                s.StartsAtUtc!=change.OriginalStart || s.EndsAtUtc!=change.OriginalEnd) return Conflict();
             if(!officers.Any(o=>o.Id==s.OfficerId && Eligible(o,a.WardCode!))) return Fail(422,"officer_ineligible","Cán bộ không đủ điều kiện.");
-            if(await db.Shifts.AnyAsync(x=>x.Id!=s.Id && x.WardCode==a.WardCode && x.OfficerId==s.OfficerId && x.CancelledAtUtc==null &&
-                x.StartsAtUtc<change.ProposedEnd && x.EndsAtUtc>change.ProposedStart,ct) ||
-                await db.Leaves.AnyAsync(x=>x.WardCode==a.WardCode && x.OfficerId==s.OfficerId && x.Status=="APPROVED" &&
-                x.StartsAtUtc<change.ProposedEnd && x.EndsAtUtc>change.ProposedStart,ct)) return Conflict();
-            var closures=await db.CalendarClosures.Where(x=>x.CancelledAtUtc==null && (x.WardCode==null || x.WardCode==a.WardCode) &&
-                x.ClosureDate>=LocalDay(change.ProposedStart) && x.ClosureDate<=LocalDay(change.ProposedEnd)).Select(x=>x.ClosureDate).ToArrayAsync(ct);
-            if(ClosureHit(change.ProposedStart,change.ProposedEnd,closures)) return Fail(409,"closure","Ngày đề xuất đã đóng cửa.");
-            s.StartsAtUtc=change.ProposedStart;s.EndsAtUtc=change.ProposedEnd;s.Version++;
+            if(await db.Leaves.AnyAsync(x=>x.WardCode==a.WardCode && x.OfficerId==s.OfficerId && (x.Status=="PENDING" || x.Status=="APPROVED") &&
+                x.StartsAtUtc<s.EndsAtUtc && x.EndsAtUtc>s.StartsAtUtc,ct)) return Conflict();
+            var decisionReason=input.Reason.Trim();
+            var cancelText=$"Nghỉ theo ca đã duyệt: {decisionReason}";
+            s.CancelledBy=a.Id;s.CancelledAtUtc=Now;s.CancellationReason=cancelText.Length<=2000?cancelText:cancelText[..2000];s.Version++;
+            var leave=new OfficerLeave
+            {
+                OfficerId=change.OfficerId,WardCode=change.WardCode,StartsAtUtc=s.StartsAtUtc,EndsAtUtc=s.EndsAtUtc,
+                Reason=change.Reason,Status="APPROVED",Version=1,CreatedAtUtc=change.CreatedAtUtc ?? Now,
+                DecidedBy=a.Id,DecidedAtUtc=Now,DecisionReason=decisionReason
+            };
+            db.Leaves.Add(leave);
+            db.LeaveDecisions.Add(new OfficerLeaveDecision
+            {
+                LeaveId=leave.Id,ActorId=a.Id,Version=1,FromStatus="PENDING",ToStatus="APPROVED",Reason=decisionReason,CreatedAtUtc=Now
+            });
+            change.LeaveId=leave.Id;
         }
         change.DecidedBy=a.Id;change.DecidedAtUtc=Now;change.DecisionReason=input.Reason.Trim();change.Status=input.Decision;
-        WorkflowOutboxCapture.Staffing(db,a.WardCode!,change.Id,change.OfficerId,"SHIFT_CHANGE_DECIDED",false,change.DecidedAtUtc.Value);
+        WorkflowOutboxCapture.Staffing(db,a.WardCode!,change.Id,change.OfficerId,"SHIFT_CHANGE_DECIDED",!a.IsManager,change.DecidedAtUtc.Value);
         await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return Ok(change);
     }
 }

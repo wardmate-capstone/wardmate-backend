@@ -31,13 +31,14 @@
 | GET /week-pattern | Manager đọc version và entries của mẫu tuần. Phiên bản 0 nếu phường chưa lưu. |
 | PUT /week-pattern | Manager gửi `{expectedVersion,entries:[{day,start,end,officerId}]}`; day theo .NET DayOfWeek (0 Chủ nhật), start/end là giờ địa phương. Tối đa 200 dòng. 409 thì tải lại. |
 | GET /schedules/{month}/preview | Manager xem trước ca từ mẫu tuần; thêm `copyFrom=2026-11-01` để sao chép theo ngày trong tháng. Trả slots, closures, conflicts, baseFingerprint; chưa ghi ca. |
-| PUT /schedules/{month}/draft | Manager gửi `{expectedVersion,baseFingerprint,slots,reason}`; mỗi slot có shiftId, officerId, startsAt, endsAt, shiftVersion. Dùng ID ổn định từ preview hoặc UUID mới khi thêm ca, giữ ID/version ca cũ. Gửi toàn bộ danh sách dự kiến; tối đa 500 ca. Ca cũ bị bỏ khỏi danh sách sẽ được hủy lúc công bố. |
-| POST /schedules/{month}/publish | JSON `{revisionId,expectedVersion,allowClosure,reason}`. Manager kiểm tra preview trước khi gửi. 200 khi cả đợt đã ghi; 409 nếu ca/nghỉ/phiên bản đã đổi, 422 khi cán bộ không đủ điều kiện. |
+| PUT /schedules/{month}/draft | Manager gửi `{expectedVersion,baseFingerprint,slots,reason}`; mỗi slot có shiftId, officerId, startsAt, endsAt, shiftVersion. Dùng ID ổn định từ preview hoặc UUID mới khi thêm ca, giữ ID/version ca cũ. Gửi toàn bộ danh sách dự kiến; tối đa 500 ca. Ngày có ca bị thêm/sửa phải đủ tổng >= 8 giờ và tuần Thứ Hai–Chủ Nhật (UTC+7) không quá 48 giờ; ngày không sửa (ví dụ còn lại sau khi duyệt nghỉ 1 ca) được giữ nguyên. Ca cũ bị bỏ khỏi danh sách sẽ được hủy lúc công bố. |
+| POST /schedules/{month}/publish | JSON `{revisionId,expectedVersion,allowClosure,reason}`. Manager kiểm tra preview trước khi gửi. 200 khi cả đợt đã ghi; 409 nếu ca/nghỉ/phiên bản/xung đột giờ làm (8h/ngày, 48h/tuần) phát sinh, 422 khi cán bộ không đủ điều kiện. |
 | GET /schedules/{month}/history | Manager xem revision PUBLISHED và BASELINE của ca có sẵn lúc migrate. BASELINE có actorId rỗng (UUID toàn 0) vì không phải lần công bố của người dùng. |
 | POST /schedules/{month}/confirm | Cán bộ gửi `{fingerprint}` từ baseFingerprint của **lịch cá nhân**. Trả biên nhận; gửi lại cùng lịch không nhân đôi. 409 thì tải lại. |
-| GET /shift-change-requests | Manager xem trong phường; cán bộ xem của mình; page/pageSize như danh sách nháp. |
-| POST /shift-change-requests | Cán bộ gửi `{shiftId,expectedVersion,startsAt,endsAt,reason}` của ca tương lai. Trả yêu cầu PENDING. Ca cũ còn hiệu lực. |
-| POST /shift-change-requests/{id}/decision | Manager gửi `{decision,reason}`, decision là APPROVED hoặc REJECTED. Duyệt sẽ kiểm tra lại người, ca gốc, nghỉ và ngày đóng cửa; xung đột trả 409, FE đọc lại yêu cầu. |
+| GET /shift-change-requests | Danh sách **yêu cầu xin nghỉ theo ca làm** (`page`, `pageSize`, tùy chọn `status` = `PENDING`\|`APPROVED`\|`REJECTED`\|`CANCELLED`). Manager xem cả phường; cán bộ chỉ xem của mình. |
+| POST /shift-change-requests | Cán bộ gửi yêu cầu **xin nghỉ theo ca làm** trong ngày bằng `{shiftId,expectedVersion,reason}` của ca tương lai (không cần file Word kể cả khi phường bật `wordRequired`). Trả yêu cầu `PENDING`. Chặn trùng ca đang chờ hoặc đã có đơn nghỉ phép giao nhau. |
+| POST /shift-change-requests/{id}/decision | Manager gửi `{decision,reason}` (`APPROVED` hoặc `REJECTED`); cán bộ chủ đơn gửi `{decision:"CANCELLED",reason}` khi đơn còn `PENDING`. Khi Manager duyệt `APPROVED`: trong cùng giao dịch sẽ **hủy ca làm** đó (`CancelledAtUtc`) và **tạo `OfficerLeave` trạng thái `APPROVED`** khớp giờ ca (liên kết `leaveId`), đồng thời giữ lịch ngày đó hợp lệ khi chỉnh sửa các ngày khác. |
+| GET /leaves/statistics | Thống kê lịch nghỉ theo tháng hoặc theo năm (`year=2026`, tùy chọn `month=1..12`, tùy chọn `officerId` cho Manager). Cán bộ chỉ xem số liệu của chính mình (`403` nếu truyền `officerId` khác); Manager xem toàn phường (hoặc lọc 1 cán bộ) kèm `monthlyBreakdown` 12 tháng khi xem theo năm. |
 
 Cho FE: 401 đăng nhập lại, 403 kiểm tra quyền, 404 kiểm tra đúng ID và phạm vi, 409 tải lại version và giữ nội dung người dùng. Với 503 không thông báo đã lưu/nộp. `POST /leaves` cũ trả 409 `staffing.word_required` khi phường đã bật Word bắt buộc. Quyết định và lịch sử nghỉ dùng API cũ. Thông báo staffing là SYSTEM_ALERT trong ứng dụng, không giả lập đường dẫn đến hồ sơ công dân.
 
@@ -1678,7 +1679,7 @@ PDF xuất ra **không chứa comment của cán bộ**: backend dùng `DocxComm
 
 | API | Ai gọi, lúc nào và request | Thành công | Lỗi thường gặp và cách xử lý |
 |---|---|---|---|
-| `POST /api/v1/applications/{applicationId}/generate-pdf` | **Người dân** kích hoạt sau khi hồ sơ được cán bộ duyệt (`Status=ReadyForDownload`). Multipart: bắt buộc `submissionId` đã lưu và thuộc hồ sơ; `documentType` mặc định `ORIGINAL_SUBMISSION`. Không truyền file thay thế. | 200 `{id, applicationId, documentType, pdfBlobUrl, createdAtUtc}` | 400 `document.submission_not_ready` — hồ sơ chưa được duyệt; 403 không phải chủ hồ sơ; 404 không tìm thấy submission; 503 Blob/Render lỗi. |
+| `POST /api/v1/applications/{applicationId}/generate-pdf` | **Người dân** kích hoạt sau khi hồ sơ được cán bộ duyệt (`Status=ReadyForDownload`). Multipart: bắt buộc `submissionId` đã lưu và thuộc hồ sơ; `documentType` mặc định `ORIGINAL_SUBMISSION`. Không truyền file thay thế. **Từ 05/12/2026 (DOC-PDF-DEDUP-01):** nếu đã có bản PDF cùng `(submissionId, documentType)` sinh từ thời điểm xác nhận gần nhất (`ReviewedAt`) và file Blob còn tồn tại, BE trả lại ngay bản đó thay vì render lại; 2 request song song được khóa tuần tự theo `(submissionId, documentType)`. | 200 `{id, applicationId, submissionId, documentType, pdfBlobUrl, createdAtUtc}` | 400 `document.submission_not_ready` — hồ sơ chưa được duyệt; 403 không phải chủ hồ sơ; 404 không tìm thấy submission; 503 Blob/Render lỗi. |
 | `GET /api/v1/applications/{applicationId}/generated-documents` | FE lấy danh sách PDF đã sinh cho hồ sơ. | 200 danh sách `GeneratedDocumentDto` | 401 chưa đăng nhập; 400 applicationId không hợp lệ. |
 | `GET /api/v1/generated-documents/{documentId}/download` | Người dân/cán bộ tải file PDF giấy tờ chuẩn bị để in hoặc đóng dấu. | 200 binary stream `application/pdf` | 404 không tìm thấy document hoặc blob bị xóa; 400 hồ sơ chưa được duyệt (người dân). |
 
@@ -3497,7 +3498,7 @@ POST `/api/v1/applications/{id}/generate-pdf` trên DocumentForm nhận multipar
 Không gửi File mới: backend dùng DOCX đã lưu. Cần chủ hồ sơ hoặc cán bộ đang thụ lý,
 Workflow DOCUMENTS_READY và đơn hợp lệ đã chốt. 200 trả GeneratedDocumentDto có `id` dùng để tải PDF,
 và `submissionId` chỉ định chính xác đơn gốc đã kết xuất.
-Mỗi lần xuất tạo bản ghi riêng; không ghi đè PDF của đơn khác trong cùng Application.
+Mỗi cặp `(submissionId, documentType)` giữ một bản PDF hiệu lực cho mỗi lần xác nhận sẵn sàng (`ReviewedAt`): gọi lại khi chưa có chỉnh sửa/xác nhận mới sẽ trả về **200** cùng `GeneratedDocumentDto` hiện có mà không render hay tạo dòng trùng (vẫn nâng cấp QR cũ sang `/pdf-redirect` nếu cần); khi cán bộ yêu cầu sửa và xác nhận sẵn sàng lại (`ReviewedAt` mới hơn) hoặc file Blob bị mất, BE sẽ render bản PDF mới; không ghi đè PDF của đơn khác trong cùng Application.
 
 GET `/api/v1/applications/{id}/generated-documents` lấy danh sách PDF kết xuất của hồ sơ; hỗ trợ lọc theo `?submissionId={guid}` để lấy đúng file của đơn tương ứng.
 Mỗi phần tử trong danh sách trả về chứa `id`, `applicationId`, `submissionId`, `documentType`, `pdfBlobUrl` và `createdAtUtc`.
@@ -4747,7 +4748,7 @@ Quyền đọc chung: `workflow.staffing.read`. Quyền quản lý: `workflow.st
 - **Method & Route:** `POST /api/v1/staffing/shifts`
 - **Ai dùng:** Manager có `workflow.staffing.manage`.
 - **Body:** `{ officerId: Guid, startsAt: ISO8601, endsAt: ISO8601 }`.
-- **Kiểm tra nghiệp vụ:** Thời gian bắt đầu ở tương lai; thời lượng ca từ 1 phút đến 24 giờ; không trùng ca làm việc khác hoặc khoảng nghỉ đã duyệt của cùng cán bộ; cán bộ thuộc phường quản lý.
+- **Kiểm tra nghiệp vụ:** Thời gian bắt đầu ở tương lai; thời lượng ca từ 1 phút đến 24 giờ; tổng thời lượng các ca hoạt động của cán bộ trong ngày bắt đầu (giờ Việt Nam `UTC+07:00`) phải **>= 8 giờ** (`400 staffing.daily_hours_insufficient`) và tổng giờ làm trong tuần Thứ Hai–Chủ Nhật không vượt quá **48 giờ** (`400 staffing.weekly_hours_exceeded`); không trùng ca làm việc khác hoặc khoảng nghỉ đã duyệt của cùng cán bộ (`409 staffing.overlap`); cán bộ thuộc phường quản lý (`422 staffing.officer_ineligible`).
 - **Kết quả 200:** `OfficerShift` đã tạo.
 
 #### 7. Hủy ca làm việc
@@ -4784,6 +4785,17 @@ Quyền đọc chung: `workflow.staffing.read`. Quyền quản lý: `workflow.st
 - **Method & Route:** `GET /api/v1/staffing/leaves/{id}/history`
 - **Mục đích:** Xem các bước phê duyệt/thay đổi trạng thái của yêu cầu nghỉ phép.
 - **Kết quả 200:** Mảng `OfficerLeaveDecision[]` `{ id, leaveId, actorId, version, fromStatus, toStatus, reason, createdAtUtc }`.
+
+#### 12b. Thống kê lịch nghỉ của cán bộ theo tháng và theo năm
+- **Method & Route:** `GET /api/v1/staffing/leaves/statistics?year={2000..2100}&month={1..12}&officerId={uuid}`
+- **Ai dùng:** Cả Manager và Cán bộ (`workflow.staffing.read`).
+  - **Cán bộ:** chỉ xem thống kê của chính mình; nếu truyền `officerId` khác mình trả `403 staffing.forbidden`.
+  - **Manager:** mặc định xem tổng hợp toàn phường và từng cán bộ trong phường (bao gồm cả cán bộ chưa phát sinh nghỉ); có thể truyền `officerId` để lọc 1 cán bộ thuộc phường (`404 staffing.not_found` nếu không thuộc phường).
+- **Cách dùng & tham số:**
+  - `year` (bắt buộc, `2000–2100`).
+  - `month` (tùy chọn, `1–12`): truyền vào để xem thống kê theo tháng; bỏ trống để xem thống kê cả năm kèm chi tiết 12 tháng (`monthlyBreakdown`).
+- **Kết quả 200:** `LeaveStatisticsView` `{ year, month, wardCode, totals, byOfficer, monthlyBreakdown }` với số đơn theo từng trạng thái (`totalRequests`, `approvedRequests`, `pendingRequests`, `rejectedRequests`, `cancelledRequests`), `approvedDays` (số ngày có phép `APPROVED` theo `UTC+07:00`, không đếm trùng khi nhiều ca nghỉ cùng ngày) và `approvedHours` (cắt đúng phần thời gian giao với tháng/năm).
+- **Lỗi thường gặp:** `400 staffing.invalid_period`, `403 staffing.forbidden`, `404 staffing.not_found`, `503 staffing.iam_unavailable`.
 
 ---
 
@@ -5305,3 +5317,12 @@ Cách FE đánh dấu giữa lần gửi A và B theo từng mục: tệp có �
 **Đếm giấy tờ bắt buộc lệch giữa công dân và cán bộ (M-05).** Hai vai trò nhận cùng `checklists` và cùng `contents` từ API. FE phải đếm giống nhau ở hai màn: tử số = số mục `isRequired = true` có ít nhất một đơn hoặc giấy tờ trong `contents` (theo `checklistId`), mẫu số = số mục `isRequired = true` trong `checklists`.
 
 **Triển khai (theo thứ tự):** chạy `docs/sql/iam-role-descriptions-vi.sql`, `docs/sql/documentform-qr-application-code.sql`, `docs/sql/workflow-application-case-name.sql`, `docs/sql/analytics-officially-received-metric.sql` trên DB tương ứng; rồi deploy IAM, Catalog, DocumentForm, Workflow, AnalyticsSystem. Thiếu cột thì dịch vụ mới trả 500 khi đọc bảng. Cấu hình mới (tùy chọn, có mặc định): `Analytics:IntradayCron`, `SystemHealth:RetryTimeoutSeconds`.
+
+## Thời gian chờ AI — 02/12/2026 (AI-TIMEOUT-01)
+
+Áp dụng cho `POST /api/v1/ai/chat/completions`, `POST /api/v1/ai-ocr/cccd/extract`, `POST /api/v1/ai-ocr/documents/verify`, `POST /api/v1/ai-ocr/applications/{id}/dossier-assist`. Request/response không đổi.
+
+- **BE chờ Gemini tối đa 150 giây** (trước đây 85 giây). Quá hạn thì trả `504` với `code = ai.timeout`, thường khoảng giây 150. Gateway (`ai-ocr`) chờ 170 giây, nên request dài hơn 100 giây không còn bị gateway cắt.
+- **FE đặt timeout client 180 giây** cho chat, CCCD, dossier-assist; 90 giây cho `documents/verify` là đủ, vì kiểm tra giấy tờ thường nhanh hơn, nhưng nếu muốn tránh hủy sớm thì dùng 180 giây như các API khác.
+- Khi nhận `504 ai.timeout`, FE hiện "Trợ lý phản hồi quá lâu, vui lòng thử lại". Lượt gọi vẫn được tính vào hạn mức AI.
+- Vận hành: nếu Container App AIOCR có đặt `Gemini__TotalTimeoutSeconds` thì đặt 150 hoặc xóa biến để dùng mặc định; giá trị trên 155 bị kẹp về 155.

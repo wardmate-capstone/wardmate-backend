@@ -3,6 +3,116 @@
 
 # WardMate — Nhật ký phát triển
 
+## STAFFING-LEAVE-AND-SHIFT-RULES-1207 — Ràng buộc giờ ca làm, xin nghỉ theo ca và thống kê nghỉ phép | 2026-12-07 00:15 (Asia/Saigon)
+
+- **Phạm vi thực hiện (chỉ Backend theo xác nhận chủ dự án):**
+  1. **Validation giờ ca làm (`ShiftDurationRules`):**
+     - Thêm `ShiftDurationRules` (`ApplicationWorkflow.Application`): chuẩn hóa ngày Việt Nam (`UTC+07:00`), tuần Thứ Hai–Chủ Nhật.
+     - `StaffingService.CreateShift` (`POST /api/v1/staffing/shifts`) và `MonthlyScheduleService.Conflicts` (`Preview`/`Draft`/`Publish`): kiểm tra tổng thời lượng các ca hoạt động trong ngày có ca làm **>= 8 giờ** (`400 staffing.daily_hours_insufficient` hoặc `DAILY_HOURS_INSUFFICIENT:...`) và tổng giờ làm trong tuần **<= 48 giờ** (`400 staffing.weekly_hours_exceeded` hoặc `WEEKLY_HOURS_EXCEEDED:...`, tính cả ca ở tuần giao thoa tháng khác). Ngày không bị thay đổi so với lịch chính thức được giữ nguyên để không chặn sửa lịch khi có ca quá khứ hoặc ca đã duyệt nghỉ phép.
+  2. **Chuyển `/api/v1/staffing/shift-change-requests` thành xin nghỉ theo ca làm trong ngày:**
+     - `WardSchedule.ShiftChangeRequest`: thêm `CreatedAtUtc` và `LeaveId` (FK tới `OfficerLeave`).
+     - `MonthlySchedulesController` & `MonthlyScheduleService`:
+       - `POST /api/v1/staffing/shift-change-requests`: bỏ yêu cầu `startsAt`/`endsAt` mới; cán bộ gửi `{ shiftId, expectedVersion, reason }` cho ca tương lai (không bắt buộc Word kể cả khi phường bật `wordRequired`), chặn trùng yêu cầu `PENDING` hoặc đơn `OfficerLeave` đang `PENDING`/`APPROVED`.
+       - `POST /api/v1/staffing/shift-change-requests/{id}/decision`: mở policy `workflow.staffing.decide` cho phép cán bộ chủ đơn tự hủy `CANCELLED` khi còn `PENDING` (giữ nguyên ca làm), Manager `APPROVED`/`REJECTED`. Khi Manager `APPROVED`, trong cùng giao dịch vừa hủy `OfficerShift` (`CancelledAtUtc`, `Version++`) vừa tạo `OfficerLeave` (`APPROVED`) + `OfficerLeaveDecision` gắn `leaveId`.
+       - `GET /api/v1/staffing/shift-change-requests`: hỗ trợ lọc tùy chọn `?status=PENDING|APPROVED|REJECTED|CANCELLED`.
+     - `NotificationInboxWorker` (`AnalyticsSystem`): cập nhật nội dung thông báo `SHIFT_CHANGE_REQUESTED` / `SHIFT_CHANGE_DECIDED` sang xin nghỉ theo ca làm.
+  3. **API thống kê lịch nghỉ của cán bộ theo tháng và theo năm:**
+     - `GET /api/v1/staffing/leaves/statistics?year={2000..2100}&month={1..12}&officerId={uuid}` (`workflow.staffing.read`): cả `MANAGER` và `FRONT_DESK_OFFICER` đều gọi được. Cán bộ chỉ xem của chính mình (`403 staffing.forbidden` nếu truyền `officerId` khác); Manager xem toàn phường (bao gồm cán bộ chưa phát sinh nghỉ qua IAM) hoặc lọc theo `officerId` thuộc phường (`404 staffing.not_found` nếu ngoài phạm vi).
+     - `LeaveStatisticsCalculator`: cắt đúng phần thời gian nghỉ `APPROVED` giao với tháng/năm theo `UTC+07:00`, khử trùng `approvedDays` khi một ngày có nhiều ca nghỉ, trả thêm `monthlyBreakdown` 12 tháng khi `month == null`.
+- **Đường dẫn tạo mới / thay đổi:**
+  - Tạo mới: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/ShiftDurationRules.cs`
+  - Tạo mới: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/LeaveStatisticsCalculator.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Domain/WardSchedule.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/MonthlyScheduleContracts.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/StaffingContracts.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/WorkflowDbContext.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/StaffingService.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/MonthlyScheduleService.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.API/Controllers/MonthlySchedulesController.cs`
+  - Sửa: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.API/Controllers/StaffingController.cs`
+  - Sửa: `src/Services/WardMate.Services.AnalyticsSystem/WardMate.Services.AnalyticsSystem.Infrastructure/NotificationInboxWorker.cs`
+  - Tạo mới migration: `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/Migrations/20261206171124_ShiftLeaveRequestsUpdate.cs` (+ `.Designer.cs`, cập nhật `WorkflowDbContextModelSnapshot.cs`)
+  - Tạo mới SQL: `docs/sql/workflow-shift-leave-requests.sql`
+  - Tạo mới tài liệu bàn giao FE: `docs/fe-handoff-2026-12-07.md`
+  - Tạo mới test: `tests/WardMate.UnitTests/Workflow/ShiftDurationValidationTests.cs` (+6), `tests/WardMate.UnitTests/Workflow/ShiftLeaveRequestTests.cs` (+3), `tests/WardMate.UnitTests/Workflow/LeaveStatisticsTests.cs` (+2)
+  - Sửa tài liệu: `docs/api-guide.md`, `docs/system-constraints.md`, `PROGRESS.md`
+- **Kiểm tra:**
+  - `dotnet build WardMate.sln -c Release -warnaserror --no-restore --disable-build-servers -m:1`: **0 errors, 0 warnings**
+  - `dotnet test WardMate.sln -c Release --no-build --disable-build-servers -m:1`: **336/336 passed** (0 failed, 0 skipped; +11 test mới ở unit level dùng EF InMemory & fake `IDispatchDirectory`, chưa chạy PostgreSQL/HTTP/RabbitMQ thật).
+- **Lưu ý triển khai & Frontend:**
+  - Cần chạy `docs/sql/workflow-shift-leave-requests.sql` trên DB Workflow (Supabase) và deploy lại `wardmate-application-workflow` + `wardmate-analytics-system` khi phát hành.
+  - Frontend chưa sửa trong đợt này: FE (`workSchedules.ts`, `ShiftChangesView.tsx`, `MonthlyScheduleView.tsx`) cần đổi payload `POST /shift-change-requests` từ `{ shiftId, expectedVersion, startsAt, endsAt, reason }` sang `{ shiftId, expectedVersion, reason }`, bỏ ô chọn giờ mới và bổ sung nút Hủy cho đơn `PENDING` của cán bộ, cùng màn hình/tab gọi `GET /api/v1/staffing/leaves/statistics`.
+
+## DEPLOY-AZURE-1205 — Deploy DocumentForm chống tạo trùng bản PDF (DOC-PDF-DEDUP-01) lên Azure | 2026-12-05 21:19 (Asia/Saigon)
+
+- **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `1486c29`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, cập nhật `wardmate-documentform` trên `rg-wardmate` theo đúng `docs/antigravity-azure-runbook.md`.
+- **Chi tiết service đã deploy:**
+  - `wardmate-documentform`
+    - Tag mới: `documentform-20261205-01`
+    - Digest: `sha256:c28afb6ff2aa8f5de0de16f5aefce7765db0b8b9d741e4e7c803cfcb4edeb367`
+    - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-documentform@sha256:016a6e6358c10a10ee638752b8a02d6804880859d8a92a9500c49509b3bde4ab`
+    - Trạng thái: `Succeeded`, Revision `wardmate-documentform--latest` (`Healthy`, `Running`)
+    - `/api/document-form/health/ready` → `HTTP 200` (`{"status":"Healthy","durationMs":85,"checks":[{"name":"database","status":"Healthy","description":"reachable","durationMs":85}]}`)
+- **Lưu ý kiểm thử:** đã hoàn tất cleanup SQL trùng cũ trên Supabase (theo xác nhận người dùng); kiểm tra thêm trên Web/Mobile với `POST /api/v1/applications/{id}/generate-pdf` (HTTP `200`) khi bấm nhiều lần hoặc mở 2 tab cùng lúc.
+
+## DOC-PDF-DEDUP-01 — Không tạo trùng bản PDF sau tiền kiểm & dọn dữ liệu trùng | 2026-12-05 21:08 (Asia/Saigon)
+
+- **Mục đích:** Ngăn lỗi tạo nhiều dòng `GeneratedDocument` và tệp Blob trùng lặp khi người dân bấm "Tạo PDF" nhiều lần, mở 2 tab, hoặc gửi 2 request song song cho cùng tờ khai đã `ReadyForDownload`.
+- **Thay đổi logic & DB:**
+  - `IDocumentDbContext` & `DocumentDbContext`: bổ sung `AcquirePdfGenerationLockAsync(submissionId, documentType, ct)` — dùng `BeginTransactionAsync` + `pg_advisory_xact_lock(hashtextextended(..., 401))` trên PostgreSQL (đa-replica) và `SemaphoreSlim` theo khóa trên InMemory unit test.
+  - `GeneratePdfDocumentCommandHandler`: chuẩn hóa `DocumentType`, đưa bước tạo/nâng cấp QR (`/qr-lookup` → `/pdf-redirect`) lên trước kiểm tra PDF sẵn có, tái sử dụng bản `GeneratedDocument` cùng `(ApplicationId, SubmissionId, DocumentType)` chưa xóa có `CreatedAtUtc >= (ReviewedAt ?? UpdatedAtUtc ?? CreatedAtUtc)` và còn tồn tại trên Blob (`ExistsAsync`), hoặc soft-delete bản DB mất blob và render lại.
+  - `GeneratedDocumentsController.GeneratePdf`: giữ nguyên mã trả về **HTTP 200** (`GeneratedDocumentDto`), khớp tài liệu API hiện hành (lưu ý Mobile: không trả `201`).
+  - Tạo mới script SQL idempotent `docs/sql/documentform-dedup-generated-documents.sql`: soft-delete các dòng `document.generated_documents` trùng `(submission_id, document_type)`, giữ lại bản `created_at` mới nhất (không chạm bản ghi `submission_id IS NULL` như `COMBINED_APPLICATION`).
+- **Đường dẫn thay đổi / tạo mới:**
+  - Sửa: `src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.Application/Interfaces/IDocumentDbContext.cs`
+  - Sửa: `src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.Infrastructure/Persistence/DocumentDbContext.cs`
+  - Sửa: `src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.Application/Commands/GeneratePdfDocumentCommand.cs`
+  - Tạo mới: `docs/sql/documentform-dedup-generated-documents.sql`
+  - Tạo mới: `tests/WardMate.UnitTests/DocumentForm/GeneratePdfDeduplicationTests.cs` (+6 unit tests: gọi 2 lần chỉ render 1 lần, nâng cấp QR cũ khi tái sử dụng PDF, tạo lại sau `RequestRevision` + `ConfirmReadiness`, tách biệt `DocumentType`/`SubmissionId`, blob bị mất, và 2 request song song `Task.WhenAll`)
+  - Sửa: `docs/api-guide.md`, `docs/system-constraints.md`, `PROGRESS.md`
+- **Endpoint ảnh hưởng:**
+  - `POST /api/v1/applications/{applicationId}/generate-pdf`: trả **200** `GeneratedDocumentDto` (`{ id, applicationId, submissionId, documentType, pdfBlobUrl, createdAtUtc }`).
+- **Kết quả build & test:**
+  - `dotnet build WardMate.sln -c Release -warnaserror --no-restore --disable-build-servers -m:1`: **0 errors, 0 warnings**
+  - `dotnet test WardMate.sln -c Release --no-build --disable-build-servers -m:1`: **325/325 passed** (0 failed, 0 skipped; +6 test mới ở `GeneratePdfDeduplicationTests`, unit level với EF InMemory & fake Blob/Gotenberg/QR).
+- **Lưu ý triển khai & Frontend / Mobile:**
+  - Mobile cần kiểm tra lại để nhận HTTP **200** từ `POST /api/v1/applications/{id}/generate-pdf` (thay vì cứng `201`).
+  - Chạy `docs/sql/documentform-dedup-generated-documents.sql` trên Supabase `wardmate-db` để soft-delete các bản PDF trùng cũ (tùy chọn dọn file rác Blob riêng nếu cần).
+  - Cần build & deploy lại `wardmate-documentform` lên Azure.
+
+## DEPLOY-AZURE-1201 — Deploy 4 service ApplicationWorkflow, DocumentForm, AIOCR, IAM từ nhánh kha lên Azure | 2026-12-01 23:38 (Asia/Saigon)
+
+- **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `349263d`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, cập nhật từng Container App trên `rg-wardmate` theo đúng `docs/antigravity-azure-runbook.md`.
+- **Chi tiết 4 service đã deploy:**
+  1. `wardmate-application-workflow`
+     - Tag mới: `workflow-20261201-01`
+     - Digest: `sha256:f337ab4c1b4c367faf3f2d9e04d15d20f5195d0de270cafa892d3d8ab5be0586`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-application-workflow:workflow-20261128-02`
+     - Trạng thái: `Succeeded`, Revision `wardmate-application-workflow--latest` (`Healthy`, `Running`)
+     - `/api/application-workflow/health/ready` → `HTTP 200` (`database: Healthy`, `rabbitmq: Healthy`)
+  2. `wardmate-documentform`
+     - Tag mới: `documentform-20261201-01`
+     - Digest: `sha256:016a6e6358c10a10ee638752b8a02d6804880859d8a92a9500c49509b3bde4ab`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-documentform:documentform-20261128-02`
+     - Trạng thái: `Succeeded`, Revision `wardmate-documentform--latest` (`Healthy`, `Running`)
+     - `/api/document-form/health/ready` → `HTTP 200` (`database: Healthy`)
+  3. `wardmate-aiocr`
+     - Tag mới: `aiocr-20261201-01`
+     - Digest: `sha256:30b3facc7775975bc1334fdfee8604b570c7fb990e00221bf10e424b2f7cd247`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-aiocr@sha256:67199920aa2b981a64f873f4d82a59fcb223d622eea685cbbde12ab21d9db879`
+     - Trạng thái: `Succeeded`, Revision `wardmate-aiocr--latest` (`Healthy`, `Running`)
+     - `/api/ai-ocr/health/ready` → `HTTP 200` (`database: Healthy`)
+  4. `wardmate-iam`
+     - Tag mới: `iam-20261201-01`
+     - Digest: `sha256:3100be1d00fce9031af1ad14952eda14da76576bcd5b479181dd8395f92aa866`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-iam@sha256:fd4b79300ae345903012ad6a73e3243091b90e37ecbccdb736fd91bba33aec39`
+     - Trạng thái: `Succeeded`, Revision `wardmate-iam--latest` (`Healthy`, `Running`)
+     - `/api/iam/health/ready` → `HTTP 200` (`database: Healthy`)
+- **Việc vận hành cần làm thêm trên DB / Azure Portal:**
+  - Chạy `docs/sql/workflow-allow-multiple-specialist-consultations.sql` trên Supabase `wardmate-db` để bỏ unique index cũ `(application_id, specialist_id) WHERE status <> 'CLOSED'`.
+  - (Tuỳ chọn) Chạy 2 bước `docs/sql/workflow-calendar-closure-name-backfill.sql` (IAM → Workflow) để điền bù tên ngày nghỉ cũ.
+  - Bổ sung secret/biến `Email__Password` cho `wardmate-iam` (kiểm tra ngày 01/12 cho thấy biến này đang thiếu trong khi các biến `Email__*` khác đã có).
+
 ## PROD-RUNBOOK-1201 — Xử lý 4 mục bàn giao production (Email OTP, CCCD OCR, Chatbot NoSourceAnswer, Lịch ngày nghỉ) | 2026-12-01 23:12 (Asia/Saigon)
 
 - **Nguồn:** `C:\Users\DELL\Downloads\runbook-otp-cccd-production.md`.
@@ -5937,3 +6047,56 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **AIOCR:** tag `kbreact-20261202-01`, `wardmate-aiocr@sha256:f7d40b63af889ab62c7771f4f4ef5259eff9143317aeaf9a85820f22048a52ad`; health trước 200, update `Succeeded`, health sau 200; `Knowledge__EmbeddingEnabled`/`Knowledge__RagEnabled` vẫn `true`. Image gồm cả 2 thay đổi AIOCR PROD-RUNBOOK-1201 (`Gemini:TotalTimeoutSeconds` mặc định 85, câu NoSourceAnswer mới). Rollback `acrwardmate6ll4.azurecr.io/wardmate-aiocr@sha256:30b3facc7775975bc1334fdfee8604b570c7fb990e00221bf10e424b2f7cd247` (bản đang chạy trước đó, do phiên khác deploy).
 - **Kiểm:** `GET /api/v1/ai/knowledge/documents?sourceType=PROCEDURE` không token → 401 (route có). Chưa gọi có token để xem `inactiveReason`, chưa thử Đồng bộ 1.001612 (không dùng tài khoản thật).
 - **Chưa làm:** SMTP OTP IAM (chủ dự án tự thêm secret trên Portal). `main` (merge commit `01a3c58`) và `deploy` (`a507c76`) không fast-forward được với `kha` — chưa đụng tới.
+
+## SMTP-IAM-1202 — Bật Email OTP cho IAM trên Azure — 2026-12-02 (UTC+07)
+
+- **Chủ dự án chạy trong Cloud Shell:**
+  - Chép secret `email-password` từ `wardmate-analytics-system` (App Password Gmail "WardMate" đang dùng) sang `wardmate-iam`.
+  - Thêm env `Email__Password=secretref:email-password`.
+  - `az containerapp update` → `Succeeded`.
+  - Không in giá trị secret.
+- **Kiểm (Claude, không gửi mail thật):**
+  - `/api/iam/health/ready` 200 Healthy.
+  - `POST /api/v1/auth/password-otp/request` với địa chỉ không tồn tại (`example.invalid`) → 202 (trước đó 503 `iam.email_unavailable`), tức IAM đã nhận đủ cấu hình Email.
+- **Chưa kiểm:**
+  - Mail OTP tới hộp thư thật (API trả 202 cả khi gửi SMTP lỗi).
+  - `verify-and-change` và từ chối OTP cũ.
+  - Chủ dự án thử bằng tài khoản test.
+- Không đổi code. App Password `WardMate-2026-11` (chưa dùng) có thể xóa sau khi IAM gửi mail ổn.
+
+## FE-HANDOFF-1202 — Bàn giao FE: nút "Dùng lại" nguồn AI — 2026-12-02 (UTC+07)
+
+- **SMTP-IAM-1202:** chủ dự án xác nhận đã nhận mail OTP thật.
+- **Lỗi FE chủ dự án phát hiện:** màn "Đặt lại mật khẩu" gộp ô OTP với mật khẩu mới. Chủ dự án quyết giữ nguyên (OTP vẫn được kiểm ở bước đổi mật khẩu); bỏ khỏi handoff, chưa làm.
+- **Mới:** `docs/fe-handoff-2026-12-02.md`:
+  - Nút "Dùng lại" cho nguồn `inactiveReason = MANUAL`, nhãn "Theo thủ tục" cho `PROCEDURE_UNPUBLISHED`, kết quả đồng bộ `REACTIVATED`/`reactivated` (KB-STALE-02).
+- **Không đổi code/API.**
+- **Không làm:** API kiểm mã OTP riêng (chủ dự án quyết chưa cần).
+
+## AI-TIMEOUT-1202 — Tăng thời gian chờ AI — 2026-12-02 (UTC+07)
+
+- **Yêu cầu chủ dự án:** người dùng hay gặp `ai.timeout` 504 khi chat, đọc CCCD, kiểm tra giấy tờ. FE đã tăng timeout client lên 180 giây (`documents/verify` 90 giây); BE nâng các ngưỡng theo thứ tự Gemini 150 < HttpClient 160 < YARP 170 < FE 180.
+- **Đã làm:**
+  - `AIOCR Infrastructure/GeminiAssistant.cs`: hằng `DefaultTotalTimeoutSeconds = 150`, `MaxTotalTimeoutSeconds = 155`, `HttpClientTimeoutSeconds = 160`; `TotalTimeoutSeconds(config)` (trước đây mặc định 85, giới hạn 10–180).
+  - `AIOCR API/AssistantRegistration.cs`: HttpClient Gemini và `DossierSource` 90 → 160 giây.
+  - `Gateways/WardMate.YarpGateway/appsettings.json` và `appsettings.Production.json`: cluster `ai-ocr` có `HttpRequest.ActivityTimeout = 00:02:50` (trước đây mặc định YARP 100 giây).
+  - Test `tests/WardMate.UnitTests/Aiocr/AiTimeoutTests.cs` (6): mặc định/kẹp deadline; gateway > HttpClient và < FE (đọc cả 2 file cấu hình gateway).
+- **Kiểm tra:** build Release `-warnaserror -m:1` 0/0; `dotnet test` 319/319. Chưa thử request thật quá 100 giây.
+- **Docs:** `docs/system-constraints.md` AI-TIMEOUT-01 (+ sửa câu 85 giây ở CHAT-QUALITY-01); `docs/api-guide.md` mục Thời gian chờ AI.
+- **Triển khai:** deploy AIOCR và Gateway. Nếu AIOCR trên Azure có env `Gemini__TotalTimeoutSeconds` thì đặt 150 hoặc xóa. Ingress ACA ~240 giây, không sửa.
+- **Kiểm sau deploy:** câu hỏi dài vẫn có trả lời khi quá 100 giây; Gemini treo → `504 ai.timeout` khoảng giây 150; log gateway không còn `RequestTimedOut`/`ActivityTimeout` trên route `ai-*`.
+
+## DEPLOY-1202b — AI-TIMEOUT-1202 lên Azure (AIOCR, Gateway) — 2026-12-02 (UTC+07)
+
+- **Git:** chủ dự án duyệt "Push và deploy"; push `kha` `7f47d38..6711a08` (11 commit: 6 AI-TIMEOUT + 5 docs SMTP/FE handoff, không force).
+- **Cấu hình:** AIOCR không có env `Gemini__TotalTimeoutSeconds` → dùng mặc định mới 150s; không đổi env.
+- **AIOCR:** tag `aitimeout-20261202-01`, `sha256:7a51c73e27cde5a1fa308dad7c1940442b87e118ba224c78ce0923d276a72788`; health trước/sau 200, `Succeeded`. Rollback `wardmate-aiocr@sha256:f7d40b63af889ab62c7771f4f4ef5259eff9143317aeaf9a85820f22048a52ad` (`kbreact-20261202-01`).
+- **Gateway:** tag `aitimeout-20261202-01`, `sha256:1681a6089ba69d0e94c9d6114b6b8a40f041ad7e2981e00c46508c3ba0e97ac2`; `/health` trước/sau 200, `Succeeded`. Rollback `wardmate-gateway:rebuild-20261120`. Route qua Gateway: `/api/v1/procedures` 200, `system/app-config` 200; rbac, analytics, ai/knowledge, manager, applications không token 401.
+- **Chatbot sau deploy:** 3 lần thử đều lỗi do Gemini: `ai_request_logs` có 2 lần `ai.provider_unavailable` (~3,5s) và 1 lần `ai.timeout` đúng 150.001 ms (trả 504 `ai.timeout` — khớp thiết kế); lần thử lại log HttpClient Gemini trả **HTTP 503** sau ~4s (model `gemini-3.1-flash-lite`). Embedding vẫn thành công. Lỗi phía Google (quá tải/không sẵn sàng), không phải do image mới; không rollback. Cần thử lại chatbot khi Gemini ổn định.
+- `main`/`deploy` chưa đồng bộ (lệch kha từ PR #10).
+
+## CONFIG-1202c — Đổi model Gemini của AIOCR sang `gemini-3.5-flash-lite` — 2026-12-02 (UTC+07)
+
+- **Lý do:** sau DEPLOY-1202b chatbot lỗi `ai.provider_unavailable`/`ai.timeout`. Gọi thẳng Gemini bằng key của AIOCR (không in key): `gemini-3.1-flash-lite` → 503 UNAVAILABLE "high demand"; `gemini-2.5-flash-lite`/`gemini-2.5-flash` → 404 (không còn cho người dùng mới, Google khuyên `gemini-3.5-flash-lite`); `gemini-3.5-flash-lite` → 200.
+- **Thay đổi (chủ dự án duyệt "Đổi sang 3.5"):** `az containerapp update -n wardmate-aiocr --set-env-vars Gemini__Model=gemini-3.5-flash-lite`. Không đổi image (`aitimeout-20261202-01`), các biến Knowledge/Assistant/Extraction giữ nguyên. Hoàn tác: đặt lại `Gemini__Model=gemini-3.1-flash-lite`.
+- **Kiểm:** health 200; chatbot qua Gateway 2 câu → 200 trong 4–5s; `ai_request_logs` ghi `CHAT_RAG SUCCESS` model `gemini-3.5-flash-lite`. Kho kiến thức hiện chưa có thủ tục CCCD (sau RESET-DATA-1128) nên câu CCCD trả "chưa có thông tin". Model mới áp dụng cho cả bóc tách PDF/CCCD/tiền kiểm — chưa thử; chưa kiểm hạn mức miễn phí của model 3.5.

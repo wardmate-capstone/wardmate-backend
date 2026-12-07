@@ -41,12 +41,16 @@ public sealed class MonthlySchedulesController(IMonthlySchedules schedules) : Re
     public Task<IActionResult> Confirm(DateOnly month,ScheduleConfirmation body,CancellationToken ct)=>Run(()=>schedules.Confirm(Actor,month,body,ct));
     [HttpGet("shift-change-requests")]
     [ProducesResponseType(typeof(ChangePage),200)]
-    public Task<IActionResult> Changes(CancellationToken ct,int page=1,int pageSize=20)=>Run(()=>schedules.Changes(Actor,page,pageSize,ct));
+    public Task<IActionResult> Changes(CancellationToken ct,int page=1,int pageSize=20,string? status=null)=>Run(()=>schedules.Changes(Actor,page,pageSize,ct,status));
     [HttpPost("shift-change-requests"),Authorize(Policy="workflow.leave.request")]
     [ProducesResponseType(typeof(WardMate.Services.ApplicationWorkflow.Domain.ShiftChangeRequest),200)]
     public Task<IActionResult> RequestChange(ChangeShiftInput body,CancellationToken ct)=>Run(()=>schedules.RequestChange(Actor,body,ct));
-    [HttpPost("shift-change-requests/{id:guid}/decision"),Authorize(Policy="workflow.staffing.manage")]
+    [HttpPost("shift-change-requests/{id:guid}/decision"),Authorize(Policy="workflow.staffing.decide")]
     [ProducesResponseType(typeof(WardMate.Services.ApplicationWorkflow.Domain.ShiftChangeRequest),200)]
-    public Task<IActionResult> DecideChange(Guid id,DecideShift body,CancellationToken ct)=>
-        Run(()=>schedules.DecideChange(Actor,id,body,Request.Headers.Authorization.ToString()[7..],ct));
+    public Task<IActionResult> DecideChange(Guid id,DecideShift body,CancellationToken ct)
+    {
+        var auth = Request.Headers.Authorization.ToString();
+        var token = auth.Length > 7 ? auth[7..] : "";
+        return Run(()=>schedules.DecideChange(Actor,id,body,token,ct));
+    }
 }

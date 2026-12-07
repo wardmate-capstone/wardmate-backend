@@ -6,7 +6,7 @@ public sealed record WeekEdit(int ExpectedVersion, WeekEntry[] Entries);
 public sealed record ScheduleDraftInput(int ExpectedVersion, string BaseFingerprint, ScheduleSlot[] Slots, string Reason);
 public sealed record PublishSchedule(Guid RevisionId, int ExpectedVersion, bool AllowClosure, string Reason);
 public sealed record ScheduleConfirmation(string Fingerprint);
-public sealed record ChangeShiftInput(Guid ShiftId, int ExpectedVersion, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string Reason);
+public sealed record ChangeShiftInput(Guid ShiftId, int ExpectedVersion, string Reason);
 public sealed record DecideShift(string Decision, string Reason);
 public sealed record MonthlyRevisionView(Guid Id,DateOnly Month,string Status,int Version,string BaseFingerprint,Guid ActorId,string Reason,DateTime? PublishedAtUtc,ScheduleSlot[] Slots);
 public sealed record ScheduleLeaveView(Guid Id,Guid OfficerId,DateTime StartsAtUtc,DateTime EndsAtUtc);
@@ -26,7 +26,7 @@ public interface IMonthlySchedules
     Task<WorkflowResult<object>> Publish(ReviewActor actor, DateOnly month, PublishSchedule input, string token, CancellationToken ct);
     Task<WorkflowResult<object>> History(ReviewActor actor, DateOnly month, CancellationToken ct);
     Task<WorkflowResult<object>> Confirm(ReviewActor actor, DateOnly month, ScheduleConfirmation input, CancellationToken ct);
-    Task<WorkflowResult<object>> Changes(ReviewActor actor, int page, int pageSize, CancellationToken ct);
+    Task<WorkflowResult<object>> Changes(ReviewActor actor, int page, int pageSize, CancellationToken ct, string? status = null);
     Task<WorkflowResult<object>> RequestChange(ReviewActor actor, ChangeShiftInput input, CancellationToken ct);
     Task<WorkflowResult<object>> DecideChange(ReviewActor actor, Guid id, DecideShift input,string token,CancellationToken ct);
 }
