@@ -30,8 +30,11 @@ public sealed class ApplicationsController(ISender sender, IDocumentContentsClie
     [HttpGet]
     [ProducesResponseType<ApplicationPage>(200)]
     [Authorize(Policy = "workflow.read")]
-    public async Task<IActionResult> List([FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default) =>
-        Ok(await sender.Send(new ListApplicationsQuery(Actor, page, pageSize), ct));
+    public async Task<IActionResult> List([FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return Ok(await sender.Send(new ListApplicationsQuery(Actor, page, pageSize), ct));
+    }
 
     [HttpGet("{id:guid}")]
     [ProducesResponseType<ApplicationDto>(200)]
@@ -43,6 +46,7 @@ public sealed class ApplicationsController(ISender sender, IDocumentContentsClie
             return Redirect($"/api/v1/public/qr-lookup?applicationId={id}");
         }
 
+        Response.Headers.CacheControl = "no-store";
         return Respond(await sender.Send(new GetApplicationQuery(Actor, id), ct));
     }
 

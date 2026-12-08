@@ -30,6 +30,7 @@ public sealed class OfficerApplicationController(ISender sender) : ReviewControl
     [HttpGet("{id:guid}"), Authorize(Policy = "workflow.read"), ProducesResponseType<ApplicationDto>(200)]
     public async Task<IActionResult> Detail(Guid id, [FromServices] IApplicationReviewStore store, CancellationToken ct)
     {
+        Response.Headers.CacheControl = "no-store";
         var actor = Actor;
         if (!actor.CanReadWard || string.IsNullOrWhiteSpace(actor.WardCode)) return Forbid();
         var a = await store.Read(actor, id, ct);
@@ -41,6 +42,7 @@ public sealed class OfficerApplicationController(ISender sender) : ReviewControl
     [Authorize(Policy = "workflow.queue.read")]
     public async Task<IActionResult> Pending([FromQuery] OfficerPendingInput input, CancellationToken ct)
     {
+        Response.Headers.CacheControl = "no-store";
         if (!AssignmentFilters.Valid(input.CategoryIds, input.Scope, input.Assignee, input.Sort, Actor.IsManager))
             return Respond(WorkflowResult<ApplicationPage>.Fail(400, "workflow.validation", "Bộ lọc không hợp lệ."));
         return Ok(await sender.Send(new GetOfficerPendingApplicationsPagedQuery(Actor, input), ct));
@@ -54,6 +56,7 @@ public sealed class OfficerApplicationController(ISender sender) : ReviewControl
     [Authorize(Policy = "workflow.queue.read")]
     public async Task<IActionResult> List([FromQuery] OfficerListInput input, CancellationToken ct)
     {
+        Response.Headers.CacheControl = "no-store";
         if (!AssignmentFilters.Valid(input.CategoryIds, input.Scope, input.Assignee, input.Sort, Actor.IsManager))
             return Respond(WorkflowResult<ApplicationPage>.Fail(400, "workflow.validation", "Bộ lọc lĩnh vực, phạm vi, cán bộ hoặc sắp xếp không hợp lệ."));
         return Ok(await sender.Send(new GetOfficerApplicationsPagedQuery(Actor, input), ct));
@@ -102,7 +105,8 @@ public sealed class OfficerApplicationController(ISender sender) : ReviewControl
         var application = await store.Read(actor, id, ct);
         if (application is null) return Respond(WorkflowResult<ReviewResultDto>.Fail(404, "application.not_found", "Không tìm thấy hồ sơ trong phạm vi."));
         if (!actor.CanMutate || string.IsNullOrWhiteSpace(actor.WardCode) || application.WardCode != actor.WardCode
-            || application.AssignedOfficerId != actor.Id || application.UserId == actor.Id) return Forbid();
+            || application.AssignedOfficerId != actor.Id || application.UserId == actor.Id)
+            return Respond(WorkflowResult<ReviewResultDto>.Fail(403, "application.forbidden", "Chỉ cán bộ được phân công đúng phường được xác nhận giấy tờ; không được tự xác nhận hồ sơ của mình."));
         if (application.Status != "UNDER_REVIEW") return Respond(WorkflowResult<ReviewResultDto>.Fail(409, "application.invalid_status", "Chỉ xác nhận giấy tờ của hồ sơ đang UNDER_REVIEW."));
         var error = await documents.Validate(id, ApplicationDto.From(application).Checklists.Where(x => x.IsRequired || x.Status == "COMPLETED"), ct);
         if (error is not null) return error;
@@ -139,16 +143,26 @@ public sealed class ApplicationReviewController(ISender sender, IDocumentContent
 
     [HttpGet("{id:guid}/comments"), ProducesResponseType<CommentDto[]>(200)]
     [Authorize(Policy = "workflow.comments.read")]
-    public async Task<IActionResult> Comments(Guid id, [FromQuery] int? versionNumber, [FromQuery] string? status, CancellationToken ct) =>
-        Respond(await sender.Send(new GetApplicationCommentsQuery(Actor, id, versionNumber, status), ct));
+    public async Task<IActionResult> Comments(Guid id, [FromQuery] int? versionNumber, [FromQuery] string? status, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return Respond(await sender.Send(new GetApplicationCommentsQuery(Actor, id, versionNumber, status), ct));
+    }
 
     [HttpGet("{id:guid}/versions"), ProducesResponseType<VersionDto[]>(200)]
     [Authorize(Policy = "workflow.versions.read")]
-    public async Task<IActionResult> Versions(Guid id, CancellationToken ct) => Respond(await sender.Send(new GetApplicationVersionsQuery(Actor, id), ct));
+    public async Task<IActionResult> Versions(Guid id, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return Respond(await sender.Send(new GetApplicationVersionsQuery(Actor, id), ct));
+    }
 
     [HttpGet("{id:guid}/diff"), ProducesResponseType<FieldDiffDto[]>(200)]
     [Authorize(Policy = "workflow.diff.read")]
-    public async Task<IActionResult> Diff(Guid id, [FromQuery] int fromVersion, [FromQuery] int toVersion, CancellationToken ct) =>
-        Respond(await sender.Send(new CompareApplicationVersionsQuery(Actor, id, fromVersion, toVersion), ct));
+    public async Task<IActionResult> Diff(Guid id, [FromQuery] int fromVersion, [FromQuery] int toVersion, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return Respond(await sender.Send(new CompareApplicationVersionsQuery(Actor, id, fromVersion, toVersion), ct));
+    }
 }
 
