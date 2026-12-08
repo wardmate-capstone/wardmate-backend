@@ -206,6 +206,8 @@ public sealed class ApplicationAccess(HttpClient http, IConfiguration config, IH
         try
         {
             using var response = await http.SendAsync(request, ct);
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+                return Problem(403, "document.application_forbidden", "Bạn không còn quyền thụ lý hồ sơ này.");
             if (!response.IsSuccessStatusCode)
                 return Problem((int)response.StatusCode, "document.workflow_review_failed", "Workflow chưa chấp nhận yêu cầu kiểm tra giấy tờ. Kiểm tra trạng thái, quyền thụ lý và các lỗi còn mở.");
             return await Check(link.ApplicationId, null, false, ct, officer: true, requireReady: confirmReadiness);

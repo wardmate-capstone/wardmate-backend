@@ -39,7 +39,8 @@ public sealed class OfficerSubmissionsController : ControllerBase
         Guid applicationId,
         CancellationToken cancellationToken = default)
     {
-        if (!IsOfficer) return Forbid();
+        Response.Headers.CacheControl = "no-store";
+        if (!IsOfficer) return OfficerForbidden();
         var error = await _access.Read(applicationId, null, cancellationToken);
         if (error is not null) return error;
 
@@ -60,12 +61,12 @@ public sealed class OfficerSubmissionsController : ControllerBase
         [FromBody] OfficerRevisionRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (!IsOfficer)
+        if (!CanMutateAsOfficer)
         {
-            return Forbid();
+            return OfficerForbidden();
         }
 
-        if (request.OfficerId.HasValue && request.OfficerId != CallerUserId) return Forbid();
+        if (request.OfficerId.HasValue && request.OfficerId != CallerUserId) return OfficerForbidden();
         var error = await _access.Decide(submissionId, false, request.Comment, cancellationToken);
         return error is null ? Ok(new { submissionId, message = "Workflow đã yêu cầu bổ sung hồ sơ." }) : error;
     }
@@ -84,12 +85,12 @@ public sealed class OfficerSubmissionsController : ControllerBase
         [FromBody] OfficerReadinessRequest? request,
         CancellationToken cancellationToken = default)
     {
-        if (!IsOfficer)
+        if (!CanMutateAsOfficer)
         {
-            return Forbid();
+            return OfficerForbidden();
         }
 
-        if (request?.OfficerId.HasValue == true && request.OfficerId != CallerUserId) return Forbid();
+        if (request?.OfficerId.HasValue == true && request.OfficerId != CallerUserId) return OfficerForbidden();
         var error = await _access.Decide(submissionId, true, null, cancellationToken);
         return error is null ? Ok(new { submissionId, message = "Workflow đã xác nhận giấy tờ sẵn sàng và đồng bộ đơn." }) : error;
     }
@@ -111,8 +112,8 @@ public sealed class OfficerSubmissionsController : ControllerBase
         [FromForm] OfficerAnnotateDocxRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (!IsOfficer)
-            return Forbid();
+        if (!CanMutateAsOfficer)
+            return OfficerForbidden();
 
         if (request.File is null || request.File.Length == 0)
         {
@@ -135,7 +136,12 @@ public sealed class OfficerSubmissionsController : ControllerBase
             request.File.FileName,
             request.File.Length,
             officerId,
-            User.Identity?.Name);
+            User.Identity?.Name,
+            async token =>
+            {
+                var recheck = await _access.OfficerSubmission(submissionId, true, token);
+                return recheck.Error is null ? null : MapAccessError(recheck.Error);
+            });
 
         var result = await _mediator.Send(command, cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : Failure(result.Error);
@@ -153,8 +159,9 @@ public sealed class OfficerSubmissionsController : ControllerBase
         Guid submissionId,
         CancellationToken cancellationToken = default)
     {
+        Response.Headers.CacheControl = "no-store";
         if (!IsOfficer)
-            return Forbid();
+            return OfficerForbidden();
 
         var access = await _access.OfficerSubmission(submissionId, false, cancellationToken, allowReadOnly: true);
         if (access.Error is not null) return access.Error;
@@ -170,6 +177,29 @@ public sealed class OfficerSubmissionsController : ControllerBase
 
     private Guid? CallerUserId => Guid.TryParse(User.FindFirst("sub")?.Value, out var id) ? id : null;
     private bool IsOfficer => User.IsInRole("FRONT_DESK_OFFICER");
+    private bool CanMutateAsOfficer => IsOfficer && !User.IsInRole("MANAGER");
+    private ObjectResult OfficerForbidden() => Failure(Error.Forbidden("document.application_forbidden", "Chỉ cán bộ một cửa đang thụ lý được thực hiện thao tác này."));
+
+    private static Error MapAccessError(ObjectResult errorResult)
+    {
+        if (errorResult.Value is ProblemDetails problem)
+        {
+            var code = problem.Extensions.TryGetValue("code", out var raw) && raw is string s && !string.IsNullOrWhiteSpace(s)
+                ? s
+                : "document.application_forbidden";
+            var message = problem.Title ?? "Không có quyền thao tác hồ sơ này.";
+            return problem.Status switch
+            {
+                403 => Error.Forbidden(code, message),
+                404 => Error.NotFound(code, message),
+                409 => Error.Conflict(code, message),
+                401 => Error.Unauthorized(code, message),
+                >= 500 => Error.Failure(code, message),
+                _ => Error.Validation(code, message)
+            };
+        }
+        return Error.Forbidden("document.application_forbidden", "Không có quyền thao tác hồ sơ này.");
+    }
 
     private ObjectResult Failure(Error error)
     {

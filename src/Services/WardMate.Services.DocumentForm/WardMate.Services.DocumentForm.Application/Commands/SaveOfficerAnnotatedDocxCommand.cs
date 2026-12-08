@@ -23,7 +23,8 @@ public sealed record SaveOfficerAnnotatedDocxCommand(
     string FileName,
     long FileSizeBytes,
     Guid OfficerId,
-    string? SavedBy = null) : ICommand<SaveSubmissionResultDto>;
+    string? SavedBy = null,
+    Func<CancellationToken, Task<Error?>>? VerifyWriteAccess = null) : ICommand<SaveSubmissionResultDto>;
 
 public sealed class SaveOfficerAnnotatedDocxCommandHandler(
     IDocumentDbContext db,
@@ -73,7 +74,17 @@ public sealed class SaveOfficerAnnotatedDocxCommandHandler(
             return DocumentFormErrors.BlobUploadFailed("Không thể lưu file DOCX có ghi chú. Vui lòng thử lại.");
         }
 
-        // 5. Cập nhật BlobUrl mà không đổi Status
+        // 5. Cập nhật BlobUrl mà không đổi Status (kiểm tra lại quyền thụ lý sau khi upload để tránh ghi đè sau điều phối)
+        if (request.VerifyWriteAccess is not null)
+        {
+            var accessError = await request.VerifyWriteAccess(ct);
+            if (accessError is not null)
+            {
+                try { await blobs.DeleteAsync(blobName, ct: CancellationToken.None); } catch { /* ignore */ }
+                return accessError;
+            }
+        }
+
         try
         {
             submission.AnnotateDocx(url, fileName, bytes.LongLength, request.SavedBy);
