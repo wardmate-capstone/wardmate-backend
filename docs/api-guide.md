@@ -3234,12 +3234,12 @@ có kiểm chứng trước khi đưa hồ sơ cũ vào vận hành; migration k
 
 **Thành công:** 200 ReviewResultDto, `application.status=DOCUMENTS_READY`, `application.documentsReadyAt` UTC; ghi history và Outbox cùng transaction. Không tạo thêm version nộp: giữ snapshot hiện tại. Không cho sửa checklist, upload/xóa/annotate hay thêm comment sau xác nhận. Người dân gọi generate-pdf với submissionId đã lưu để tải giấy tờ rồi đến phường.
 
-**Gọi sai và cách xử lý:** 401 đăng nhập lại; 403 sai quyền/cán bộ/phường hoặc tự xác nhận; 404 không có hồ sơ trong phạm vi; 409 sai trạng thái, thiếu snapshot, `application.open_comments` hoặc `application.checklist_incomplete`. Có comment OPEN thì dùng request-revision, công dân sửa và resubmit, cán bộ nhận lại để kiểm tra. 422 `application.documents_incomplete` có missingChecklistIds: bổ sung tài liệu tương ứng; 503 `application.documents_unavailable`: kiểm tra DocumentForm/Blob rồi thử lại. Không tự đổi trạng thái trên FE. Gọi xác nhận trực tiếp lần hai trả 409; GET trạng thái trước khi thử lại sau timeout.
+**Gọi sai và cách xử lý:** 401 đăng nhập lại; 403 `application.forbidden` (ProblemDetails JSON) khi sai quyền/không phải cán bộ đang thụ lý/khác phường hoặc tự xác nhận; 404 không có hồ sơ trong phạm vi; 409 sai trạng thái, thiếu snapshot, `application.open_comments` hoặc `application.checklist_incomplete`. Có comment OPEN thì dùng request-revision, công dân sửa và resubmit, cán bộ nhận lại để kiểm tra. 422 `application.documents_incomplete` có missingChecklistIds: bổ sung tài liệu tương ứng; 503 `application.documents_unavailable`: kiểm tra DocumentForm/Blob rồi thử lại. Không tự đổi trạng thái trên FE. Gọi xác nhận trực tiếp lần hai trả 409; GET trạng thái trước khi thử lại sau timeout.
 
 ### Endpoint cũ đã bỏ và tương thích DocumentForm
 
 - POST /api/v1/officer/applications/{id}/approve và /reject đã bỏ (không còn trong Swagger; không còn chuyển trạng thái mới sang APPROVED/REJECTED).
-- POST /api/v1/officer/submissions/{submissionId}/confirm-readiness thay /approve. Đây là API chuyển tiếp xác nhận **toàn Application** qua Workflow, không duyệt riêng một form. Body tùy chọn `{ "officerId": "GUID người gọi" }`; không được giả danh cán bộ khác. Có Bearer token và quyền Workflow tương ứng. 200 có submissionId/message; lỗi Workflow được trả bằng ProblemDetails `document.workflow_review_failed` với HTTP status tương ứng. Hồ sơ đã DOCUMENTS_READY thì đồng bộ và trả 200, không ghi history mới.
+- POST /api/v1/officer/submissions/{submissionId}/confirm-readiness thay /approve. Đây là API chuyển tiếp xác nhận **toàn Application** qua Workflow, không duyệt riêng một form. Body tùy chọn `{ "officerId": "GUID người gọi" }`; không được giả danh cán bộ khác. Yêu cầu vai trò `FRONT_DESK_OFFICER` không kiêm `MANAGER`. 200 có submissionId/message; nếu cán bộ đã mất quyền thụ lý (hoặc Workflow trả 403 khi đồng thời chuyển hồ sơ), DocumentForm trả 403 `document.application_forbidden`; các lỗi nghiệp vụ khác từ Workflow (ví dụ 409) trả bằng ProblemDetails `document.workflow_review_failed`. Hồ sơ đã DOCUMENTS_READY thì đồng bộ và trả 200, không ghi history mới.
 - Generate/list/download PDF yêu cầu Workflow DOCUMENTS_READY. DocumentForm đồng bộ Submitted → ReadyForDownload khi kiểm tra truy cập. 409 `document.application_not_ready` thì hoàn tất kiểm tra hồ sơ trước; 400 `document.submission_not_ready` thì kiểm tra trạng thái form đã nộp. Không cho cán bộ bỏ qua điều kiện sẵn sàng.
 - GET /api/v1/applications/{id}/confirm-readinessd-qr và /approved-qr/image giữ tên route để tương thích, nhưng QR chỉ tham chiếu bộ giấy tờ chuẩn bị; không phải quyết định, chữ ký hay con dấu hành chính. Từ 09/11/2026 QR tự tạo khi gọi API này lúc hồ sơ đã DOCUMENTS_READY/OFFICIALLY_RECEIVED, không cần xuất PDF trước; `submissionId` có thể `null` nếu hồ sơ không có đơn DOCX. Bảng document.approved_qrs giữ tên cũ, không cần đổi dữ liệu.
 - Dữ liệu APPROVED/REJECTED, approved_at và lịch sử cũ được giữ nguyên; không tự gán DOCUMENTS_READY. Hồ sơ cũ chỉ đọc, không dùng làm điều kiện xuất PDF mới. Cần kế hoạch đối soát riêng nếu muốn chuyển dữ liệu cũ.
@@ -3450,11 +3450,7 @@ trả 503 và thử lại. Không xuất PDF chỉ dựa vào trạng thái Read
 
 ### Cán bộ đọc hồ sơ đang thụ lý
 
-GET `/api/v1/officer/applications/{id}` trên Workflow; không body.
-Cần Bearer token, permission `workflow.read`, vai trò FRONT_DESK_OFFICER hiện tại từ IAM,
-đúng phường và assignedOfficerId của hồ sơ. 200 trả ApplicationDto gồm checklist, formData,
-trạng thái và lịch sử. Chưa nhận hồ sơ hoặc sai phường/cán bộ: 404; thiếu quyền: 403;
-IAM không khả dụng: 503. Nhận hồ sơ qua endpoint assign trước khi mở tài liệu.
+GET `/api/v1/officer/applications/{id}` trên Workflow; không body, phản hồi kèm header `Cache-Control: no-store` (YarpGateway không cache và chuyển tiếp nguyên header). Cần Bearer token, permission `workflow.read`, vai trò `FRONT_DESK_OFFICER` hoặc `MANAGER` hiện tại từ IAM, cùng phường với hồ sơ (không phải hồ sơ do chính mình nộp). 200 trả `ApplicationDto` gồm `assignedOfficerId`, `assignmentVersion`, `status`, `checklist`, `formData`, `assignmentHistory` và lịch sử trạng thái. Sai phường hoặc hồ sơ của chính mình: 404; thiếu quyền: 403; IAM không khả dụng: 503. Cán bộ cùng phường xem được sau khi chuyển giao (chỉ đọc), nhưng mọi thao tác ghi tiếp theo chỉ dành cho cán bộ đang giữ `assignedOfficerId`.
 
 DocumentForm dùng API này để xác minh cán bộ, không tin OfficerId trong body hoặc chỉ role token.
 MANAGER/PROCEDURE_MANAGER/IT_ADMIN không được mặc nhiên thụ lý đơn của công dân bằng các API cán bộ.
@@ -3464,8 +3460,8 @@ Công dân chỉ đọc/ghi hồ sơ của mình. Không đổi cơ chế JWT; c
 
 - GET `/api/v1/officer/submissions/{submissionId}/download-docx`: cán bộ đã được phân công
   lấy DOCX của hồ sơ đúng phường; 200 file, 404 không thuộc phạm vi, 409 đơn cũ chưa liên kết Workflow.
-- PUT cùng đường dẫn `/annotate-docx`: multipart File DOCX, chỉ khi Workflow UNDER_REVIEW.
-  200 lưu thành công; 400 file sai; 409 sau duyệt/đóng hoặc không còn UNDER_REVIEW.
+- PUT cùng đường dẫn `/annotate-docx`: multipart File DOCX, chỉ cán bộ thụ lý (`FRONT_DESK_OFFICER` không kiêm `MANAGER`) khi Workflow `UNDER_REVIEW`; có kiểm tra lại quyền thụ lý sau khi upload Blob trước khi lưu DB (nếu bị chuyển ca giữa chừng sẽ xóa blob mới upload và trả 403 `document.application_forbidden`).
+  200 lưu thành công; 400 file sai; 403 `document.application_forbidden` khi mất quyền thụ lý; 409 sau duyệt/đóng hoặc không còn UNDER_REVIEW.
   Ghi chú Word không tự tạo lỗi OPEN trong Workflow. Dùng API comments của Workflow để ghi lỗi nghiệp vụ.
 - GET `/api/v1/applications/{id}/supporting-documents` và
   GET `/api/v1/supporting-documents/{documentId}/download`: chủ hồ sơ hoặc cán bộ đang thụ lý

@@ -3,6 +3,53 @@
 
 # WardMate — Nhật ký phát triển
 
+## REVIEW-TRANSFER-1208 — Chốt quyền đọc/ghi hồ sơ sau điều phối & chống cache cho Officer | 2026-12-08 13:25 (Asia/Saigon)
+
+- **Phạm vi thực hiện (theo FE handoff `2026-12-07`):**
+  1. **Chống cache trên read endpoints sau điều phối:**
+     - `ApplicationReviewController` (`GET /api/v1/officer/applications`, `GET /api/v1/officer/applications/pending`, `GET /api/v1/officer/applications/{id}`, `GET /api/v1/applications/{id}/comments`, `GET /api/v1/applications/{id}/versions`, `GET /api/v1/applications/{id}/diff`), `ApplicationsController` (`GET /api/v1/applications`, `GET /api/v1/applications/{id}` nhánh xác thực) và `OfficerSubmissionsController` (`GET /api/v1/officer/applications/{applicationId}/submissions`, `GET /api/v1/officer/submissions/{id}/docx`) gắn `Cache-Control: no-store`; `YarpGateway` chuyển tiếp nguyên trạng không cache response.
+  2. **Đồng bộ HTTP `403 ProblemDetails` cho thao tác trái quyền / sau khi bị `TRANSFER`:**
+     - `ApplicationWorkflow` (`POST /api/v1/officer/applications/{id}/confirm-readiness`): thay `Forbid()` rỗng ở pre-check thành `403 ProblemDetails` với `code = "application.forbidden"`.
+     - `DocumentForm` (`ApplicationAccess.Decide`): khi Workflow trả HTTP `403`, ánh xạ sang `403 ProblemDetails` với `code = "document.application_forbidden"` thay vì `document.workflow_review_failed`.
+     - `OfficerSubmissionsController` (`POST /api/v1/officer/submissions/{id}/request-revision`, `POST /api/v1/officer/submissions/{id}/confirm-readiness`, `POST /api/v1/officer/submissions/{id}/annotate-docx`): đồng nhất `403 document.application_forbidden` khi fail role pre-check (`CanMutateAsOfficer` / `OfficerForbidden()`); thêm post-upload re-check `VerifyWriteAccess` ngay trước `AnnotateDocx` + `SaveChangesAsync` trong `SaveOfficerAnnotatedDocxCommand`, tự xóa blob vừa upload nếu hồ sơ vừa bị `TRANSFER` hoặc mất quyền ghi.
+  3. **Kiểm thử & Tài liệu:**
+     - Thêm `tests/WardMate.UnitTests/Workflow/OfficerTransferAccessTests.cs` (2 tests) và `tests/WardMate.UnitTests/DocumentForm/OfficerAnnotateTransferTests.cs` (2 tests).
+     - Cập nhật `docs/api-guide.md` và `docs/system-constraints.md` (`REVIEW-TRANSFER-01`).
+- **Tệp đã sửa / thêm mới:**
+  - `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.API/Controllers/ApplicationReviewController.cs`
+  - `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.API/Controllers/ApplicationsController.cs`
+  - `src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.API/Security/ApplicationAccess.cs`
+  - `src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.Application/Commands/SaveOfficerAnnotatedDocxCommand.cs`
+  - `src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.API/Controllers/OfficerSubmissionsController.cs`
+  - `tests/WardMate.UnitTests/Workflow/OfficerTransferAccessTests.cs` (mới)
+  - `tests/WardMate.UnitTests/DocumentForm/OfficerAnnotateTransferTests.cs` (mới)
+  - `docs/api-guide.md`
+  - `docs/system-constraints.md`
+  - `PROGRESS.md`
+- **Build & Test (`WardMate.sln -c Release`):**
+  - Build: `dotnet build WardMate.sln -c Release -warnaserror --no-restore --disable-build-servers -m:1` → **0 lỗi, 0 cảnh báo**.
+  - Test: `dotnet test WardMate.sln -c Release --no-build --disable-build-servers -m:1` → **340/340 PASS** (unit-level fake/in-memory, không dùng DB/HTTP/Blob thật; chưa verify live E2E trên Azure).
+- **Ghi chú FE / DTO / ProblemDetails:**
+  - Không đổi schema `ApplicationDto`; giữ nguyên quyền đọc cùng phường & lịch sử ghi chú cho FD1 sau `TRANSFER`, `canMutate = false`.
+  - Khi nhận HTTP `403` với `code` là `"application.forbidden"` (Workflow) hoặc `"document.application_forbidden"` (DocumentForm), FE nên refetch `GET /api/v1/officer/applications/{id}` để đồng bộ `assignedOfficerId`, `assignmentVersion` và `canMutate`.
+
+## DEPLOY-AZURE-1207 — Deploy ApplicationWorkflow & AnalyticsSystem (STAFFING-LEAVE-AND-SHIFT-RULES-1207) lên Azure | 2026-12-07 00:42 (Asia/Saigon)
+
+- **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `a44a505`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, cập nhật từng Container App trên `rg-wardmate` theo đúng `docs/antigravity-azure-runbook.md` (đã chạy SQL `docs/sql/workflow-shift-leave-requests.sql` trên Supabase theo xác nhận chủ dự án).
+- **Chi tiết 2 service đã deploy:**
+  1. `wardmate-application-workflow`
+     - Tag mới: `workflow-20261207-01`
+     - Digest: `sha256:ac26e7c7ba9a1c768d6ac7449624e804099e4d99f16c890351d615acd11717b2`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-application-workflow@sha256:f337ab4c1b4c367faf3f2d9e04d15d20f5195d0de270cafa892d3d8ab5be0586`
+     - Trạng thái: `Succeeded`, Revision `wardmate-application-workflow--latest` (`Active: True`, `Healthy`, `Running`)
+     - `/api/application-workflow/health/ready` → **HTTP 200** (`database: Healthy (reachable)`, `rabbitmq: Healthy (connected)`)
+  2. `wardmate-analytics-system`
+     - Tag mới: `analytics-20261207-01`
+     - Digest: `sha256:0d274e9d2f597d2b7467dcf018f210b575ca59a961705ada35172faabbee543b`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-analytics-system@sha256:54991b198d6fced9b82e75fd0456558549107ac2357c9ca1b395b5024f09f0b0`
+     - Trạng thái: `Succeeded`, Revision `wardmate-analytics-system--latest` (`Active: True`, `Healthy`, `Running`)
+     - `/api/analytics-system/health/ready` → **HTTP 200** (`notifications-database: Healthy`, `analytics-database: Healthy`, `rabbitmq: Healthy (connected)`)
+
 ## STAFFING-LEAVE-AND-SHIFT-RULES-1207 — Ràng buộc giờ ca làm, xin nghỉ theo ca và thống kê nghỉ phép | 2026-12-07 00:15 (Asia/Saigon)
 
 - **Phạm vi thực hiện (chỉ Backend theo xác nhận chủ dự án):**
