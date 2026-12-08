@@ -3,6 +3,24 @@
 
 # WardMate — Nhật ký phát triển
 
+## DEPLOY-AZURE-1208 — Deploy ApplicationWorkflow & DocumentForm (REVIEW-TRANSFER-1208) lên Azure | 2026-12-08 13:40 (Asia/Saigon)
+
+- **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `5d4499e`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, cập nhật từng Container App trên `rg-wardmate` theo `docs/antigravity-azure-runbook.md` (không có migration DB mới).
+- **Chi tiết 2 service đã deploy:**
+  1. `wardmate-application-workflow`
+     - Tag mới: `workflow-20261208-01`
+     - Digest: `sha256:ffa65b96a06d7f0b5ffd12a7abba49d9e54cda258be26235e177060d12c3ca90`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-application-workflow@sha256:ac26e7c7ba9a1c768d6ac7449624e804099e4d99f16c890351d615acd11717b2`
+     - Trạng thái: `Succeeded`, Revision `wardmate-application-workflow--latest` (`Active: True`, `Healthy`, `Running`)
+     - `/api/application-workflow/health/ready` → **HTTP 200** (`database: Healthy (reachable)`, `rabbitmq: Healthy (connected)`)
+  2. `wardmate-documentform`
+     - Tag mới: `documentform-20261208-01`
+     - Digest: `sha256:fa13794101d8a8c89fe3037e26f08859ca802b4d2471181c60908d9555bf3e6b`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-documentform@sha256:c28afb6ff2aa8f5de0de16f5aefce7765db0b8b9d741e4e7c803cfcb4edeb367`
+     - Trạng thái: `Succeeded`, Revision `wardmate-documentform--latest` (`Active: True`, `Healthy`, `Running`)
+     - `/api/document-form/health/ready` → **HTTP 200** (`database: Healthy (reachable)`)
+- **Bàn giao FE:** Đã tạo [docs/fe-handoff-2026-12-08-transfer-readonly.md](docs/fe-handoff-2026-12-08-transfer-readonly.md). Chưa chạy E2E đăng nhập FD1/Manager/FD2 trực tiếp trên Azure do chưa dùng tài khoản test trên phiên này.
+
 ## REVIEW-TRANSFER-1208 — Chốt quyền đọc/ghi hồ sơ sau điều phối & chống cache cho Officer | 2026-12-08 13:25 (Asia/Saigon)
 
 - **Phạm vi thực hiện (theo FE handoff `2026-12-07`):**
