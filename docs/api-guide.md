@@ -16,14 +16,14 @@
 | GET /leave-templates/{id}/docx | Tải file DOCX mẫu đang áp dụng theo versionId. Dành cho cả cán bộ và Manager cùng phường. Trả file DOCX binary (`don-nghi.docx`). Nếu versionId không thuộc phường hoặc không tồn tại trả 404 `leave.not_found`. |
 | POST /leave-templates | **Manager phường upload mẫu đơn Word mới**. Header: `Authorization: Bearer <token>`, multipart form-data trường `file` (`.docx` hoặc `.doc`, dung lượng ≤ 10 MiB). `.docx`: OpenXML zip hợp lệ, không macro/VBA/link ngoài. `.doc`: OLE2 binary hợp lệ, có stream `WordDocument`, không có stream `_VBA_PROJECT`. Thành công trả 200 `WardLeaveTemplateView {id, wardCode, sha256, sizeBytes, fileName, uploadedBy, uploadedByName, uploadedAtUtc, isActive=true}`. Mẫu cũ của phường tự động chuyển sang `isActive=false`. 403 nếu không phải Manager, 413 nếu quá 10 MiB, 415 nếu không phải file Word hợp lệ. |
 | GET /leave-templates | **Manager xem lịch sử các mẫu đơn đã tải lên** của phường. Trả về mảng `WardLeaveTemplateView[]` sắp xếp theo thời gian tải lên giảm dần (mẫu mới nhất ở đầu). |
-| POST /leave-drafts | Cán bộ gửi JSON `{startsAt,endsAt,reason,templateVersionId}` và header `Idempotency-Key` là UUID. Nhận `id,version,metadataVersion,documentRevisionId` và bản sao riêng của mẫu. Mất response thì gửi lại cùng key/body. |
+| POST /leave-drafts | Cán bộ gửi JSON `{startsAt,endsAt,reason,templateVersionId}` và header `Idempotency-Key` là UUID. Nhận `id,version,metadataVersion,documentRevisionId` và bản sao riêng của mẫu. Mọi ngày (UTC+7) trong khoảng xin nghỉ phải có ca làm còn hiệu lực giao với khung giờ xin nghỉ (`400 leave.no_scheduled_shift` nếu chưa có lịch). Mất response thì gửi lại cùng key/body. |
 | GET /leave-drafts | Danh sách nháp cá nhân chưa nộp; `page=1&pageSize=20`, tối đa 100 dòng/trang; trả items/page/pageSize/total. |
 | GET /leave-drafts/{id} | Chủ đơn đọc metadata/version trước khi sửa. Nháp khác người/phường trả 404. |
-| PATCH /leave-drafts/{id} | JSON `{startsAt,endsAt,reason,expectedVersion}`; trả version và metadataVersion mới. Phải lưu lại Word trước khi nộp. 409 thì mở lại nháp. |
+| PATCH /leave-drafts/{id} | JSON `{startsAt,endsAt,reason,expectedVersion}`; trả version và metadataVersion mới. Mọi ngày (UTC+7) trong khoảng nghỉ mới vẫn phải có ca làm còn hiệu lực (`400 leave.no_scheduled_shift`). Phải lưu lại Word trước khi nộp. 409 thì mở lại nháp. |
 | DELETE /leave-drafts/{id}?expectedVersion=… | Chủ đơn xóa nháp chưa nộp bằng version hiện tại. Trả thông tin nháp đã xử lý. Không cho xóa bản đã nộp. |
 | GET /leave-drafts/{id}/docx | Chủ đơn lấy binary riêng cho editor, tải cùng metadata trước khi chỉnh sửa. |
 | PUT /leave-drafts/{id}/docx | Multipart `file,expectedVersion,metadataVersion`. Trả revision và version mới. 413 quá 10 MiB, 415 DOCX không hợp lệ, 409 nháp đã thay đổi. Giữ nội dung trên editor khi lưu lỗi. |
-| POST /leave-drafts/{id}/submit | JSON `{expectedVersion,documentRevisionId,metadataVersion}` và header `Idempotency-Key`. Trả `leaveId,status=PENDING,version,submittedAtUtc`. Bản sao mẫu chưa chỉnh sửa hoặc metadata cũ trả 409. Dùng cùng key/body để lấy lại biên nhận sau mất kết nối. |
+| POST /leave-drafts/{id}/submit | JSON `{expectedVersion,documentRevisionId,metadataVersion}` và header `Idempotency-Key`. Trả `leaveId,status=PENDING,version,submittedAtUtc`. Kiểm tra lại mọi ngày (UTC+7) trong khoảng nghỉ còn ca làm hiệu lực (`400 leave.no_scheduled_shift` nếu ca đã bị hủy trước khi nộp). Bản sao mẫu chưa chỉnh sửa hoặc metadata cũ trả 409. Dùng cùng key/body để lấy lại biên nhận sau mất kết nối. |
 | GET /leaves/{id} | Chủ đơn hoặc Manager cùng phường đọc `leave,hasSubmittedDocx,submittedRevisionId,sha256`. Dùng leaveId, không dùng draftId. Đơn cũ có hasSubmittedDocx=false. |
 | GET /leaves/{id}/submitted-docx | Chủ đơn hoặc Manager đọc đúng binary đã nộp. Có thể so SHA-256 với detail. Không hiển thị nút tải cho đơn cũ không có Word. |
 | GET /leaves/{id}/shift-impact | Manager xem các ca chưa hủy và phần thời gian giao với kỳ nghỉ, trả mảng rỗng nếu không giao. API /impact vẫn trả các hồ sơ cán bộ đang giữ. |
@@ -4762,7 +4762,7 @@ Quyền đọc chung: `workflow.staffing.read`. Quyền quản lý: `workflow.st
 - **Method & Route:** `POST /api/v1/staffing/leaves`
 - **Ai dùng:** Cán bộ có `workflow.leave.request` (lấy danh tính từ token).
 - **Body:** `{ startsAt: ISO8601, endsAt: ISO8601, reason: string }`.
-- **Kiểm tra nghiệp vụ:** Thời gian chưa kết thúc; khoảng thời gian dương và tối đa 93 ngày; không trùng khoảng nghỉ `PENDING` hoặc `APPROVED` đã có. Trạng thái khởi tạo: `PENDING`, version = 0.
+- **Kiểm tra nghiệp vụ:** Thời gian chưa kết thúc; khoảng thời gian dương và tối đa 93 ngày; **mọi ngày theo giờ Việt Nam (`UTC+07:00`) trong khoảng xin nghỉ đều phải có ít nhất một ca làm còn hiệu lực của chính cán bộ đó giao với khung giờ xin nghỉ** (nếu thiếu trả `400 staffing.no_scheduled_shift`, không cho chọn ngày chưa có lịch); không trùng khoảng nghỉ `PENDING` hoặc `APPROVED` đã có. Trạng thái khởi tạo: `PENDING`, version = 0.
 - **Kết quả 200:** `OfficerLeave` vừa tạo.
 
 #### 10. Quyết định phê duyệt / từ chối / hủy yêu cầu nghỉ phép

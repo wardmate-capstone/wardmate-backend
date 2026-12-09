@@ -3,6 +3,26 @@
 
 # WardMate — Nhật ký phát triển
 
+## LEAVE-SHIFT-SCHEDULE-1209 — Chặn chọn ngày chưa có lịch làm khi cán bộ xin nghỉ phép | 2026-12-09 15:17 (Asia/Saigon)
+
+- **Phạm vi thực hiện:**
+  - Bổ sung `ShiftDurationRules.FindMissingScheduleDay` (`Application`) và `StaffingLocks.FindMissingScheduleDayAsync` (`Infrastructure`): kiểm tra mọi ngày theo giờ Việt Nam (`UTC+07:00`) trong khoảng xin nghỉ `[startsAtUtc, endsAtUtc)` phải có ít nhất một ca làm của chính cán bộ đó (`CancelledAtUtc == null`, cùng `WardCode`) giao với khung giờ xin nghỉ trong ngày.
+  - Áp dụng đồng bộ cho:
+    - `POST /api/v1/staffing/leaves` (`StaffingService.RequestLeave`) → trả `400 staffing.no_scheduled_shift`.
+    - `POST /api/v1/staffing/leave-drafts`, `PATCH /api/v1/staffing/leave-drafts/{id}`, `POST /api/v1/staffing/leave-drafts/{id}/submit` (`LeaveDraftService.Create`/`Edit`/`Submit`) → trả `400 leave.no_scheduled_shift`.
+    - Lưu ý: `POST /api/v1/staffing/shift-change-requests` đã kiểm tra `shiftId` tồn tại và chưa hủy từ trước; quy tắc mới độc lập với cờ test phân công `Staffing:SkipShiftCheck`.
+- **Tệp đã sửa / thêm mới:**
+  - `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/ShiftDurationRules.cs`
+  - `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/StaffingService.cs`
+  - `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/LeaveDraftService.cs`
+  - `tests/WardMate.UnitTests/Workflow/OfficerLeaveScheduleValidationTests.cs` (mới, 3 tests)
+  - `docs/api-guide.md`, `docs/system-constraints.md` (`WF-WS-11`), `PROGRESS.md`
+- **Build & Test (`WardMate.sln -c Release`):**
+  - Build: `dotnet build WardMate.sln -c Release -warnaserror --no-restore --disable-build-servers -m:1` → **0 lỗi, 0 cảnh báo**.
+  - Test: `dotnet test WardMate.sln -c Release --no-build --disable-build-servers -m:1` → **343/343 PASS** (unit-level InMemory DB & fake Blob; chưa deploy bản mới này lên Azure).
+- **Ghi chú FE / ProblemDetails:**
+  - Không đổi request/response DTO. Khi cán bộ chọn ngày/khung giờ chưa có ca làm hoặc ca đã hủy, API trả `400 ProblemDetails` với `code = "staffing.no_scheduled_shift"` (`/leaves`) hoặc `"leave.no_scheduled_shift"` (`/leave-drafts`), thông điệp nêu rõ ngày `dd/MM/yyyy` chưa có lịch.
+
 ## DEPLOY-AZURE-1208 — Deploy ApplicationWorkflow & DocumentForm (REVIEW-TRANSFER-1208) lên Azure | 2026-12-08 13:40 (Asia/Saigon)
 
 - **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `5d4499e`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, cập nhật từng Container App trên `rg-wardmate` theo `docs/antigravity-azure-runbook.md` (không có migration DB mới).
