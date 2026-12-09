@@ -29,6 +29,25 @@ public static class StaffingLocks
             reasons.Add("APPROVED_LEAVE");
         return reasons.ToArray();
     }
+
+    public static async Task<DateOnly?> FindMissingScheduleDayAsync(
+        WorkflowDbContext db,
+        Guid officerId,
+        string wardCode,
+        DateTime startsAtUtc,
+        DateTime endsAtUtc,
+        CancellationToken ct)
+    {
+        var activeShifts = await db.Shifts.AsNoTracking()
+            .Where(x => x.WardCode == wardCode
+                && x.OfficerId == officerId
+                && x.CancelledAtUtc == null
+                && x.StartsAtUtc < endsAtUtc
+                && x.EndsAtUtc > startsAtUtc)
+            .Select(x => new ShiftDurationRules.Interval(x.Id, x.OfficerId, x.StartsAtUtc, x.EndsAtUtc))
+            .ToArrayAsync(ct);
+        return ShiftDurationRules.FindMissingScheduleDay(startsAtUtc, endsAtUtc, activeShifts);
+    }
 }
 
 public sealed class StaffingService(WorkflowDbContext db, IDispatchDirectory directory, TimeProvider clock, IConfiguration config) : IStaffingService
@@ -195,6 +214,9 @@ public sealed class StaffingService(WorkflowDbContext db, IDispatchDirectory dir
             return Fail<OfficerLeave>(400, "invalid_input", "Cần khoảng nghỉ chưa kết thúc, tối đa 93 ngày và lý do tối đa 2000 ký tự.");
         await using var tx = await db.Database.BeginTransactionAsync(ct); await StaffingLocks.Ward(db, a.WardCode!, ct);
         var start = input.StartsAt.UtcDateTime; var end = input.EndsAt.UtcDateTime;
+        var missingDay = await StaffingLocks.FindMissingScheduleDayAsync(db, a.Id, a.WardCode!, start, end, ct);
+        if (missingDay is { } day)
+            return Fail<OfficerLeave>(400, "no_scheduled_shift", $"Ngày {day:dd/MM/yyyy} bạn chưa có lịch làm việc trong khung giờ xin nghỉ; chỉ được xin nghỉ vào ngày đã có lịch làm.");
         if (await db.Leaves.AnyAsync(x => x.OfficerId == a.Id && x.WardCode == a.WardCode && (x.Status == "PENDING" || x.Status == "APPROVED") && x.StartsAtUtc < end && x.EndsAtUtc > start, ct))
             return Fail<OfficerLeave>(409, "overlap", "Đã có yêu cầu nghỉ đang chờ hoặc đã duyệt trùng thời gian.");
         var item = new OfficerLeave { OfficerId = a.Id, WardCode = a.WardCode!, StartsAtUtc = start, EndsAtUtc = end, Reason = input.Reason.Trim(), CreatedAtUtc = clock.GetUtcNow().UtcDateTime };

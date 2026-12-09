@@ -75,4 +75,25 @@ public static class ShiftDurationRules
         for (var w = first; w <= last; w = w.AddDays(7)) weeks.Add(w);
         return weeks.ToArray();
     }
+
+    public static DateOnly? FindMissingScheduleDay(
+        DateTime startsAtUtc,
+        DateTime endsAtUtc,
+        IEnumerable<Interval> activeShifts)
+    {
+        if (endsAtUtc <= startsAtUtc) return null;
+        var shifts = activeShifts as Interval[] ?? activeShifts.ToArray();
+        var firstDay = LocalDay(startsAtUtc);
+        var lastDay = InclusiveEndLocalDay(startsAtUtc, endsAtUtc);
+        for (var day = firstDay; day <= lastDay; day = day.AddDays(1))
+        {
+            var dayStart = UtcStartOfLocalDay(day);
+            var dayEnd = UtcStartOfLocalDay(day.AddDays(1));
+            var sliceStart = startsAtUtc > dayStart ? startsAtUtc : dayStart;
+            var sliceEnd = endsAtUtc < dayEnd ? endsAtUtc : dayEnd;
+            if (!shifts.Any(s => s.StartsAtUtc < sliceEnd && s.EndsAtUtc > sliceStart))
+                return day;
+        }
+        return null;
+    }
 }

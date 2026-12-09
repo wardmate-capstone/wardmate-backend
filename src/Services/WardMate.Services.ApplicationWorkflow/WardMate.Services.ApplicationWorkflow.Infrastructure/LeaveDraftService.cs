@@ -16,14 +16,15 @@ public sealed class LeaveDraftService(WorkflowDbContext db, IConfiguration confi
 {
     public const int MaxBytes = 10 * 1024 * 1024;
     private const string Container = LeaveBlobMaintenance.Container;
-    private static WorkflowResult<T> Fail<T>(int status, string code) =>
-        WorkflowResult<T>.Fail(status, "leave." + code, code switch
+    private static WorkflowResult<T> Fail<T>(int status, string code, string? message = null) =>
+        WorkflowResult<T>.Fail(status, "leave." + code, message ?? code switch
         {
             "not_found" => "Không tìm thấy đơn trong phạm vi.",
             "version_conflict" => "Đơn đã thay đổi; hãy tải lại trước khi lưu.",
             "invalid_docx" => "Tệp không phải DOCX được hỗ trợ.",
             "storage_unavailable" => "Chưa đọc hoặc lưu được tài liệu nghỉ phép.",
             "overlap" => "Khoảng nghỉ trùng với đơn đang chờ hoặc đã duyệt.",
+            "no_scheduled_shift" => "Chỉ được xin nghỉ vào ngày đã có lịch làm.",
             "revision_required" => "Cần lưu bản Word tương ứng với thông tin nghỉ mới nhất.",
             "key_conflict" => "Khóa gửi lại đã được dùng cho nội dung khác.",
             "template_unavailable" => "Chưa cấu hình mẫu đơn nghỉ cho phường.",
@@ -216,6 +217,9 @@ public sealed class LeaveDraftService(WorkflowDbContext db, IConfiguration confi
         var existing=await db.LeaveDrafts.AsNoTracking().SingleOrDefaultAsync(x=>x.OfficerId==a.Id && x.CreationKey==key,ct);
         if(existing is not null) return Replay(existing,a,hash);
         if(!Valid(input.StartsAt,input.EndsAt,input.Reason)) return Fail<LeaveDraftView>(400,"invalid_input");
+        var missingDay = await StaffingLocks.FindMissingScheduleDayAsync(db, a.Id, a.WardCode!, input.StartsAt.UtcDateTime, input.EndsAt.UtcDateTime, ct);
+        if (missingDay is { } day)
+            return Fail<LeaveDraftView>(400, "no_scheduled_shift", $"Ngày {day:dd/MM/yyyy} bạn chưa có lịch làm việc trong khung giờ xin nghỉ; chỉ được xin nghỉ vào ngày đã có lịch làm.");
         var template=await Template(a, ct);
         if(template.Error is {} error) return Error<LeaveDraftView>(error);
         if(template.Value!.VersionId!=input.TemplateVersionId) return Fail<LeaveDraftView>(409,"version_conflict");
@@ -266,9 +270,15 @@ public sealed class LeaveDraftService(WorkflowDbContext db, IConfiguration confi
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return WorkflowResult<LeaveDraftView>.Ok(View(d));
     }
-    public Task<WorkflowResult<LeaveDraftView>> Edit(ReviewActor a,Guid id,LeaveDraftEdit input,CancellationToken ct) =>
-        !Valid(input.StartsAt,input.EndsAt,input.Reason) ? Task.FromResult(Fail<LeaveDraftView>(400,"invalid_input"))
-        : Change(a,id,input.ExpectedVersion,"EDIT",d=>{ d.StartsAtUtc=input.StartsAt.UtcDateTime; d.EndsAtUtc=input.EndsAt.UtcDateTime; d.Reason=input.Reason.Trim(); d.MetadataVersion++; },ct);
+    public async Task<WorkflowResult<LeaveDraftView>> Edit(ReviewActor a,Guid id,LeaveDraftEdit input,CancellationToken ct)
+    {
+        if(!Owner(a)) return Fail<LeaveDraftView>(403,"forbidden");
+        if(!Valid(input.StartsAt,input.EndsAt,input.Reason)) return Fail<LeaveDraftView>(400,"invalid_input");
+        var missingDay = await StaffingLocks.FindMissingScheduleDayAsync(db, a.Id, a.WardCode!, input.StartsAt.UtcDateTime, input.EndsAt.UtcDateTime, ct);
+        if (missingDay is { } day)
+            return Fail<LeaveDraftView>(400, "no_scheduled_shift", $"Ngày {day:dd/MM/yyyy} bạn chưa có lịch làm việc trong khung giờ xin nghỉ; chỉ được xin nghỉ vào ngày đã có lịch làm.");
+        return await Change(a,id,input.ExpectedVersion,"EDIT",d=>{ d.StartsAtUtc=input.StartsAt.UtcDateTime; d.EndsAtUtc=input.EndsAt.UtcDateTime; d.Reason=input.Reason.Trim(); d.MetadataVersion++; },ct);
+    }
     public Task<WorkflowResult<LeaveDraftView>> Delete(ReviewActor a,Guid id,int version,CancellationToken ct) =>
         Change(a,id,version,"DELETE",d=>d.DeletedAtUtc=Now,ct);
     public async Task<WorkflowResult<byte[]>> Read(ReviewActor a,Guid id,bool submitted,CancellationToken ct)
@@ -323,6 +333,9 @@ public sealed class LeaveDraftService(WorkflowDbContext db, IConfiguration confi
         if(draft.SubmittedLeaveId.HasValue || draft.Version!=input.ExpectedVersion ||
             draft.MetadataVersion!=input.MetadataVersion || draft.CurrentRevisionId!=rev.Id) return Fail<LeaveSubmitReceipt>(409,"version_conflict");
         if(draft.EndsAtUtc<=Now) return Fail<LeaveSubmitReceipt>(400,"invalid_input");
+        var missingDay = await StaffingLocks.FindMissingScheduleDayAsync(db, a.Id, a.WardCode!, draft.StartsAtUtc, draft.EndsAtUtc, ct);
+        if (missingDay is { } day)
+            return Fail<LeaveSubmitReceipt>(400, "no_scheduled_shift", $"Ngày {day:dd/MM/yyyy} bạn chưa có lịch làm việc trong khung giờ xin nghỉ; chỉ được xin nghỉ vào ngày đã có lịch làm.");
         if(await db.Leaves.AnyAsync(x=>x.WardCode==a.WardCode && x.OfficerId==a.Id && (x.Status=="PENDING" || x.Status=="APPROVED") &&
             x.StartsAtUtc<draft.EndsAtUtc && x.EndsAtUtc>draft.StartsAtUtc,ct)) return Fail<LeaveSubmitReceipt>(409,"overlap");
         var leave=new OfficerLeave { OfficerId=a.Id,WardCode=a.WardCode!,StartsAtUtc=draft.StartsAtUtc,EndsAtUtc=draft.EndsAtUtc,Reason=draft.Reason,CreatedAtUtc=Now };
