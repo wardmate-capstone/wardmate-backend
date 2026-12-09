@@ -3,6 +3,17 @@
 
 # WardMate — Nhật ký phát triển
 
+## DEPLOY-AZURE-1209 — Deploy ApplicationWorkflow (LEAVE-SHIFT-SCHEDULE-1209) lên Azure | 2026-12-09 15:25 (Asia/Saigon)
+
+- **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `e5179a1`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, cập nhật `wardmate-application-workflow` trên `rg-wardmate` theo `docs/antigravity-azure-runbook.md` (không có migration DB mới).
+- **Chi tiết service đã deploy:**
+  - `wardmate-application-workflow`
+    - Tag mới: `workflow-20261209-01`
+    - Digest: `sha256:0407535ebf07e8d2dc045ec281443f17aa3cbaaa4dfb247398efdf3f2b9fb0c5`
+    - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-application-workflow@sha256:ffa65b96a06d7f0b5ffd12a7abba49d9e54cda258be26235e177060d12c3ca90`
+    - Trạng thái: `Succeeded`, Revision `wardmate-application-workflow--latest` (`Active: True`, `Healthy`, `Running`)
+    - `/api/application-workflow/health/ready` → **HTTP 200** (`database: Healthy (reachable)`, `rabbitmq: Healthy (connected)`)
+
 ## LEAVE-SHIFT-SCHEDULE-1209 — Chặn chọn ngày chưa có lịch làm khi cán bộ xin nghỉ phép | 2026-12-09 15:17 (Asia/Saigon)
 
 - **Phạm vi thực hiện:**
