@@ -3,6 +3,28 @@
 
 # WardMate — Nhật ký phát triển
 
+## CALENDAR-YEARLY-1210 — Đồng bộ & tra cứu lịch nghỉ lễ cả năm (bao gồm Công dân) | 2026-12-10 20:22 (Asia/Saigon)
+
+- **Phạm vi thực hiện:**
+  - Thêm `VietnamHolidayCalendar` (`ApplicationWorkflow.Application`): tự sinh lịch nghỉ Việt Nam theo năm `2000..2100` (Tết Dương lịch `01/01`, 5 ngày Tết Nguyên Đán & Giỗ Tổ `10/03 ÂL` qua `ChineseLunisolarCalendar` theo `UTC+07:00`, `30/04`, `01/05`, `02/09` + ngày liền kề, kèm ngày nghỉ bù khi trùng Thứ Bảy/Chủ Nhật).
+  - Thêm 3 endpoint trên `CalendarClosuresController` (`/api/v1/staffing/closures`):
+    - `GET /api/v1/staffing/closures/yearly?year={2000..2100}&wardCode={opt}&includeCancelled={false}` (policy `workflow.calendar.yearly.read`: `IT_ADMIN`, `MANAGER`, `FRONT_DESK_OFFICER` **và `REGISTERED_CITIZEN`**) → trả `YearlyClosureView` (`200 OK`); công dân mặc định thấy ngày nghỉ quốc gia hiệu lực và lọc thêm được ngày nghỉ phường theo `wardCode`, luôn ẩn dòng đã hủy.
+    - `GET /api/v1/staffing/closures/national/yearly/preview` (`IT_ADMIN`, `workflow.calendar.manage`) → xem trước danh sách ngày lễ chuẩn và đối chiếu ngày đã có/đã qua (`NationalYearPreview`).
+    - `POST /api/v1/staffing/closures/national/yearly` (`IT_ADMIN`, `workflow.calendar.manage`) → đồng bộ cả năm (`today.Year .. today.Year + 1`), hỗ trợ `overrides`, **giữ nguyên các ngày Admin đã thêm bằng tay trước đó**, chỉ thêm ngày tương lai còn thiếu, và gọi `Reschedule` 1 lượt (`NationalYearSyncResult`). `POST /closures/national` giữ nguyên cho bổ sung ngày nghỉ lẻ phát sinh theo luật mới.
+- **Tệp đã sửa / thêm mới:**
+  - `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/VietnamHolidayCalendar.cs` (mới)
+  - `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/CalendarContracts.cs`
+  - `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/CalendarClosureService.cs`
+  - `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.API/WorkflowSecurity.cs`
+  - `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.API/Controllers/CalendarClosuresController.cs`
+  - `tests/WardMate.UnitTests/Workflow/CalendarYearlyClosureTests.cs` (mới, 4 tests)
+  - `docs/api-guide.md`, `docs/system-constraints.md` (`CALENDAR-YEARLY-01`), `PROGRESS.md`
+- **Build & Test (`WardMate.sln -c Release`):**
+  - Build: `dotnet build WardMate.sln -c Release -warnaserror --no-restore --disable-build-servers -m:1` → **0 lỗi, 0 cảnh báo**.
+  - Test: `dotnet test WardMate.sln -c Release --no-build --disable-build-servers -m:1` → **347/347 PASS** (unit-level InMemory DB; chưa build Docker/deploy lên Azure).
+- **Ghi chú FE / DTO:**
+  - Không đổi contract các endpoint `/closures` cũ. Công dân (`REGISTERED_CITIZEN`) gọi `GET /api/v1/staffing/closures/yearly?year=2027` (hoặc truyền thêm `&wardCode=...` nếu muốn gộp cả ngày nghỉ riêng của một phường).
+
 ## DEPLOY-AZURE-1209 — Deploy ApplicationWorkflow (LEAVE-SHIFT-SCHEDULE-1209) lên Azure | 2026-12-09 15:25 (Asia/Saigon)
 
 - **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `e5179a1`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, cập nhật `wardmate-application-workflow` trên `rg-wardmate` theo `docs/antigravity-azure-runbook.md` (không có migration DB mới).

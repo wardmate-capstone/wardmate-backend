@@ -1282,7 +1282,7 @@ Bổ sung ngày 2026-11-01 (Asia/Saigon), liên quan WF-05/ANA-DEADLINE-01:
 
 Nguồn: Domain/CalendarClosure.cs, Domain/ReviewDeadline.cs, Application/CalendarContracts.cs, Infrastructure/CalendarClosureService.cs, ApplicationStore.cs, ApplicationReviewStore.cs, WorkflowDbContext.cs và migration CalendarClosures; API/Controllers/CalendarClosuresController.cs, API/WorkflowSecurity.cs (đều thuộc ApplicationWorkflow); IAM/Persistence/Migrations/20261101060000_WorkflowCalendarPermission.cs.
 
-Lịch sử: 2026-11-01 thêm DEADLINE-CLOSURE-01; giữ nguyên rule ID trước đó. Chưa xác minh rollout Azure/IAM thật.
+Lịch sử: 2026-11-01 thêm DEADLINE-CLOSURE-01; giữ nguyên rule ID trước đó. Cập nhật 10/12/2026: thêm bộ lịch nghỉ Việt Nam theo năm `CALENDAR-YEARLY-01`.
 
 ### AI-OFFICER-ASSIST-01 — Trợ lý AI kiểm tra hồ sơ cho cán bộ (01/11/2026)
 
@@ -1569,3 +1569,12 @@ Nguồn: ApplicationConsultation.cs, ConsultationService.cs, DispatchService.cs,
   - Trên `DocumentForm` (`OfficerSubmissionsController`, `ApplicationAccess`): các đường ghi (`request-revision`, `confirm-readiness`, `annotate-docx`) yêu cầu `FRONT_DESK_OFFICER` không kiêm `MANAGER` và trả ProblemDetails `403 document.application_forbidden` (kể cả khi `Decide` gặp `403` từ Workflow do chạy đồng thời). `SaveOfficerAnnotatedDocxCommandHandler` hỗ trợ callback kiểm tra lại quyền thụ lý (`VerifyWriteAccess`) ngay trước `SaveChangesAsync`, xóa blob vừa upload nếu mất quyền giữa chừng. Lưu ý giới hạn: giữa hai service dùng DB riêng (`DocumentForm` và `ApplicationWorkflow`) không có khóa giao dịch chéo DB; cửa sổ kiểm tra được thu hẹp về bước ghi DB cuối.
   - Nguồn: `ApplicationWorkflow.API/Controllers/ApplicationReviewController.cs`, `ApplicationsController.cs`, `DocumentForm.API/Controllers/OfficerSubmissionsController.cs`, `Security/ApplicationAccess.cs`, `DocumentForm.Application/Commands/SaveOfficerAnnotatedDocxCommand.cs`. Test: `Workflow/OfficerTransferAccessTests`, `DocumentForm/OfficerAnnotateTransferTests`.
 - Lịch sử: 2026-12-09 (`LEAVE-SHIFT-SCHEDULE-1209`) thêm `WF-WS-11` (bắt buộc từng ngày `UTC+07:00` trong `POST /api/v1/staffing/leaves` và `leave-drafts` `Create`/`Edit`/`Submit` phải có ca làm còn hiệu lực giao với khung giờ xin nghỉ).
+
+## Lịch nghỉ lễ cả năm & quyền đọc cho Công dân (`CALENDAR-YEARLY-01`, 10/12/2026)
+
+- **CALENDAR-YEARLY-01 — Đồng bộ và tra cứu lịch nghỉ toàn quốc theo năm dương lịch:**
+  - `VietnamHolidayCalendar.Generate(year, includeSubstituteDays, nationalDayAdjacentBefore)` tính tự động lịch nghỉ chuẩn Việt Nam cho năm `2000..2100` (`01/01`, 5 ngày Tết Nguyên Đán và Giỗ Tổ `10/03 Âm lịch` qua `ChineseLunisolarCalendar` chuẩn UTC+07, `30/04`, `01/05`, `02/09` + ngày liền kề, kèm ngày nghỉ bù khi lễ rơi vào Thứ Bảy/Chủ Nhật).
+  - `POST /api/v1/staffing/closures/national/yearly` (`IT_ADMIN`, `workflow.calendar.manage`): chỉ cho đồng bộ năm hiện tại hoặc năm kế tiếp (`today.Year .. today.Year + 1`), giới hạn tối đa 100 dòng `overrides`, khóa `CalendarLocks.Write` một lần. **Không ghi đè hoặc xóa ngày nghỉ đang hiệu lực đã tồn tại** (bao gồm ngày do Admin thêm tay qua `POST /closures/national`), bỏ qua ngày quá khứ (`< today`), chỉ chèn các ngày tương lai còn thiếu và gọi `Reschedule(...)` 1 lượt duy nhất cho toàn bộ hồ sơ `KNOWN`.
+  - `GET /api/v1/staffing/closures/yearly?year=...&wardCode=...`: mở cho `IT_ADMIN`, `MANAGER`, `FRONT_DESK_OFFICER` **và `REGISTERED_CITIZEN`** (policy `workflow.calendar.yearly.read`). Công dân luôn chỉ nhận các ngày nghỉ đang hiệu lực (`CancelledAtUtc == null`): mặc định trả ngày nghỉ quốc gia (`WardCode == null`), và gộp thêm ngày nghỉ phường tương ứng nếu truyền `?wardCode=...`.
+  - Giới hạn: dùng `ChineseLunisolarCalendar` làm chuẩn lịch âm nội bộ; trường hợp hiếm lệch lịch âm hoặc hoán đổi ngày nghỉ đặc thù theo công văn Chính phủ hằng năm, Admin truyền `overrides` lúc sync hoặc bổ sung/hủy bằng `POST /closures/national` và `POST /closures/{id}/cancel`.
+  - Nguồn: `Application/VietnamHolidayCalendar.cs`, `Application/CalendarContracts.cs`, `Infrastructure/CalendarClosureService.cs`, `API/Controllers/CalendarClosuresController.cs`, `API/WorkflowSecurity.cs`. Test: `Workflow/CalendarYearlyClosureTests`.
