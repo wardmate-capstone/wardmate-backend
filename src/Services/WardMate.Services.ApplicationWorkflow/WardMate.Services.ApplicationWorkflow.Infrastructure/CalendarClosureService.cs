@@ -27,6 +27,150 @@ public sealed class CalendarClosureService(WorkflowDbContext db, IWorkflowDirect
             (x.WardCode == null || !a.CanManageNational && x.WardCode == a.WardCode)).OrderBy(x=>x.ClosureDate).ThenBy(x=>x.Id).ToArrayAsync(ct);
         return WorkflowResult<ClosureDto[]>.Ok(rows.Select(ClosureDto.From).ToArray());
     }
+    public async Task<WorkflowResult<YearlyClosureView>> ListByYear(CalendarActor a, int year, string? wardCode, bool includeCancelled, CancellationToken ct)
+    {
+        if (!a.CanManageNational && !(a.CanReadWard && Ward(a)) && !a.CanReadPublicNational)
+            return Fail<YearlyClosureView>(403, "forbidden", "Không có quyền xem lịch nghỉ năm.");
+        if (year is < 2000 or > 2100)
+            return Fail<YearlyClosureView>(400, "invalid_date", "Năm phải nằm trong khoảng 2000–2100.");
+
+        var isStaffOrManager = a.CanReadWard && Ward(a);
+        var effectiveWard = a.CanManageNational && !isStaffOrManager && !a.CanReadPublicNational
+            ? null
+            : isStaffOrManager
+                ? a.WardCode!.Trim()
+                : string.IsNullOrWhiteSpace(wardCode) ? null : wardCode.Trim();
+        var activeOnly = !includeCancelled || (a.CanReadPublicNational && !a.CanManageNational && !isStaffOrManager);
+
+        var from = new DateOnly(year, 1, 1);
+        var to = new DateOnly(year, 12, 31);
+        var rows = await db.CalendarClosures.AsNoTracking()
+            .Where(x => x.ClosureDate >= from && x.ClosureDate <= to
+                && (x.WardCode == null || (effectiveWard != null && x.WardCode == effectiveWard))
+                && (!activeOnly || x.CancelledAtUtc == null))
+            .OrderBy(x => x.ClosureDate)
+            .ThenBy(x => x.WardCode == null ? 0 : 1)
+            .ThenBy(x => x.Id)
+            .ToArrayAsync(ct);
+
+        var items = rows.Select(ClosureDto.From).ToArray();
+        var active = items.Where(x => !x.Cancelled).ToArray();
+        return WorkflowResult<YearlyClosureView>.Ok(new(
+            year,
+            effectiveWard,
+            active.Length,
+            active.Count(x => x.WardCode is null),
+            active.Count(x => x.WardCode is not null),
+            items));
+    }
+    public async Task<WorkflowResult<NationalYearPreview>> PreviewNationalYear(CalendarActor a, int year, bool includeSubstituteDays, bool nationalDayAdjacentBefore, CancellationToken ct)
+    {
+        if (!a.CanManageNational) return Fail<NationalYearPreview>(403, "forbidden", "Chỉ IT Admin được xem trước lịch nghỉ lễ cấp quốc gia.");
+        if (year is < 2000 or > 2100) return Fail<NationalYearPreview>(400, "invalid_date", "Năm phải nằm trong khoảng 2000–2100.");
+
+        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime.AddHours(7));
+        var from = new DateOnly(year, 1, 1);
+        var to = new DateOnly(year, 12, 31);
+        var existing = await db.CalendarClosures.AsNoTracking()
+            .Where(x => x.WardCode == null && x.CancelledAtUtc == null && x.ClosureDate >= from && x.ClosureDate <= to)
+            .ToDictionaryAsync(x => x.ClosureDate, x => x.Reason, ct);
+
+        var preset = VietnamHolidayCalendar.Generate(year, includeSubstituteDays, nationalDayAdjacentBefore);
+        var items = preset.Select(h =>
+        {
+            var exists = existing.TryGetValue(h.Date, out var existingReason);
+            var isPast = h.Date < today;
+            return new NationalYearPreviewItem(h.Date, h.Reason, h.IsSubstitute, exists, isPast, existingReason);
+        }).ToArray();
+
+        return WorkflowResult<NationalYearPreview>.Ok(new(
+            year,
+            items.Count(x => !x.AlreadyExists && !x.IsPast),
+            items.Count(x => x.AlreadyExists),
+            items.Count(x => !x.AlreadyExists && x.IsPast),
+            items));
+    }
+    public async Task<WorkflowResult<NationalYearSyncResult>> SyncNationalYear(CalendarActor a, NationalYearSyncInput input, CancellationToken ct)
+    {
+        if (!a.CanManageNational) return Fail<NationalYearSyncResult>(403, "forbidden", "Chỉ IT Admin được cập nhật lịch nghỉ lễ cấp quốc gia cả năm.");
+        var now = clock.GetUtcNow().UtcDateTime;
+        var today = DateOnly.FromDateTime(now.AddHours(7));
+        if (input.Year is < 2000 or > 2100 || input.Year < today.Year || input.Year > today.Year + 1)
+            return Fail<NationalYearSyncResult>(400, "invalid_date", $"Chỉ được đồng bộ lịch nghỉ cho năm {today.Year} hoặc {today.Year + 1}.");
+        if (input.Overrides is { Length: > 100 })
+            return Fail<NationalYearSyncResult>(400, "invalid_input", "Tối đa 100 ngày điều chỉnh trong một lần đồng bộ.");
+
+        var desired = new Dictionary<DateOnly, string>();
+        if (input.UseVietnamPreset)
+        {
+            foreach (var h in VietnamHolidayCalendar.Generate(input.Year, input.IncludeSubstituteDays, input.NationalDayAdjacentBefore))
+                desired[h.Date] = h.Reason;
+        }
+        if (input.Overrides is not null)
+        {
+            foreach (var entry in input.Overrides)
+            {
+                if (entry.Date.Year != input.Year)
+                    return Fail<NationalYearSyncResult>(400, "invalid_date", $"Ngày {entry.Date:dd/MM/yyyy} không thuộc năm {input.Year}.");
+                if (!Reason(entry.Reason))
+                    return Fail<NationalYearSyncResult>(400, "reason_required", "Cần lý do từ 1 đến 500 ký tự cho mỗi ngày nghỉ.");
+                desired[entry.Date] = entry.Reason.Trim();
+            }
+        }
+        if (desired.Count == 0)
+            return Fail<NationalYearSyncResult>(400, "invalid_input", "Cần chọn mẫu lịch Việt Nam hoặc cung cấp ít nhất một ngày nghỉ để đồng bộ.");
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await CalendarLocks.Write(db, ct);
+        now = clock.GetUtcNow().UtcDateTime;
+        today = DateOnly.FromDateTime(now.AddHours(7));
+        var old = await db.CalendarClosures.AsNoTracking().Where(x => x.CancelledAtUtc == null).ToArrayAsync(ct);
+        var existingDates = old.Where(x => x.WardCode == null && x.ClosureDate.Year == input.Year).Select(x => x.ClosureDate).ToHashSet();
+
+        var added = new List<CalendarClosure>();
+        var skippedExisting = 0;
+        var skippedPast = 0;
+        foreach (var (date, reason) in desired.OrderBy(x => x.Key))
+        {
+            if (date < today)
+            {
+                skippedPast++;
+                continue;
+            }
+            if (existingDates.Contains(date))
+            {
+                skippedExisting++;
+                continue;
+            }
+            var row = new CalendarClosure
+            {
+                WardCode = null,
+                ClosureDate = date,
+                Reason = reason,
+                CreatedBy = a.Id,
+                CreatedByName = ActorName(a),
+                WardName = null,
+                CreatedAtUtc = now,
+                EffectiveFromUtc = date == today ? now : DateTime.SpecifyKind(date.ToDateTime(TimeOnly.MinValue).AddHours(-7), DateTimeKind.Utc)
+            };
+            db.CalendarClosures.Add(row);
+            added.Add(row);
+        }
+
+        var rescheduled = added.Count > 0
+            ? await Reschedule(a, added[0], old, [.. old, .. added], now, false, ct)
+            : 0;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        return WorkflowResult<NationalYearSyncResult>.Ok(new(
+            input.Year,
+            added.Count,
+            skippedExisting,
+            skippedPast,
+            rescheduled,
+            added.Select(ClosureDto.From).ToArray()));
+    }
     public async Task<WorkflowResult<ClosureChange>> Create(CalendarActor a, ClosureInput input, bool national, CancellationToken ct)
     {
         if (national ? !a.CanManageNational : !a.CanManageWard || !Ward(a)) return Fail<ClosureChange>(403,"forbidden","Không có quyền khai báo lịch trong phạm vi này.");

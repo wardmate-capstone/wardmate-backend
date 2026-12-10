@@ -58,6 +58,10 @@ public static class WorkflowSecurity
             options.AddPolicy("workflow.calendar.read", p => p.RequireAuthenticatedUser().RequireAssertion(c =>
                 c.User.IsInRole("IT_ADMIN") && c.User.HasClaim("permissions", "workflow.calendar.manage") ||
                 (c.User.IsInRole("MANAGER") || c.User.IsInRole("FRONT_DESK_OFFICER")) && c.User.HasClaim("permissions", "workflow.staffing.read")));
+            options.AddPolicy("workflow.calendar.yearly.read", p => p.RequireAuthenticatedUser().RequireAssertion(c =>
+                c.User.IsInRole("IT_ADMIN") && c.User.HasClaim("permissions", "workflow.calendar.manage") ||
+                (c.User.IsInRole("MANAGER") || c.User.IsInRole("FRONT_DESK_OFFICER")) && c.User.HasClaim("permissions", "workflow.staffing.read") ||
+                c.User.IsInRole("REGISTERED_CITIZEN")));
             options.AddPolicy("workflow.calendar.cancel", p => p.RequireAuthenticatedUser().RequireAssertion(c =>
                 c.User.IsInRole("IT_ADMIN") && c.User.HasClaim("permissions", "workflow.calendar.manage") ||
                 c.User.IsInRole("MANAGER") && c.User.HasClaim("permissions", "workflow.staffing.manage")));
