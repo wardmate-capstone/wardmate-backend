@@ -3,6 +3,17 @@
 
 # WardMate — Nhật ký phát triển
 
+## DEPLOY-AZURE-1210 — Deploy ApplicationWorkflow (CALENDAR-YEARLY-1210) lên Azure | 2026-12-10 20:31 (Asia/Saigon)
+
+- **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `1bc0a89`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, cập nhật `wardmate-application-workflow` trên `rg-wardmate` theo `docs/antigravity-azure-runbook.md` (không có migration DB mới).
+- **Chi tiết service đã deploy:**
+  - `wardmate-application-workflow`
+    - Tag mới: `workflow-20261210-01`
+    - Digest: `sha256:2c1eb3d7cd396b448b9ec65f542df85d3627e4703cb4f3dbdccc899e8de76fd5`
+    - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-application-workflow@sha256:0407535ebf07e8d2dc045ec281443f17aa3cbaaa4dfb247398efdf3f2b9fb0c5`
+    - Trạng thái: `Succeeded`, Revision `wardmate-application-workflow--latest` (`Active: True`, `Healthy`, `Running`)
+    - `/api/application-workflow/health/ready` → **HTTP 200** (`database: Healthy (reachable)`, `rabbitmq: Healthy (connected)`)
+
 ## CALENDAR-YEARLY-1210 — Đồng bộ & tra cứu lịch nghỉ lễ cả năm (bao gồm Công dân) | 2026-12-10 20:22 (Asia/Saigon)
 
 - **Phạm vi thực hiện:**
