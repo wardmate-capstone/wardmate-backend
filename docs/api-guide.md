@@ -5325,3 +5325,102 @@ Cách FE đánh dấu giữa lần gửi A và B theo từng mục: tệp có �
 - **FE đặt timeout client 180 giây** cho chat, CCCD, dossier-assist; 90 giây cho `documents/verify` là đủ, vì kiểm tra giấy tờ thường nhanh hơn, nhưng nếu muốn tránh hủy sớm thì dùng 180 giây như các API khác.
 - Khi nhận `504 ai.timeout`, FE hiện "Trợ lý phản hồi quá lâu, vui lòng thử lại". Lượt gọi vẫn được tính vào hạn mức AI.
 - Vận hành: nếu Container App AIOCR có đặt `Gemini__TotalTimeoutSeconds` thì đặt 150 hoặc xóa biến để dùng mặc định; giá trị trên 155 bị kẹp về 155.
+
+## AI hỗ trợ người dân rà soát hồ sơ — 11/12/2026 (AI-CITIZEN-PRECHECK-01)
+
+Nguyên tắc chung: AI **chỉ hỗ trợ**. Kết quả không phải kết quả tiền kiểm, không thay nhận xét cán bộ, không sửa hồ sơ, không chặn nút gửi. Mọi kết quả có trường `disclaimer`; FE luôn hiển thị câu này. FE không được hiển thị "Hợp lệ/Đạt/Đúng/Đủ điều kiện/Được duyệt" từ kết quả AI.
+
+### POST `/api/v1/ai-ocr/applications/{applicationId}/citizen-assist` (mới)
+
+- **Ai dùng:** người dân, chỉ với hồ sơ của chính mình, khi hồ sơ ở `DRAFT` hoặc `NEED_REVISION`. Cán bộ dùng `dossier-assist` như cũ.
+- **Khi nào gọi:** người dân bấm "AI hỗ trợ rà soát cả hồ sơ" trước khi gửi tiền kiểm (hoặc trước khi gửi lại). Không tự gọi khi mở trang.
+- **Body (tùy chọn):** `{ "includeSubmissions": true, "includeSupportingDocuments": true }`. Bỏ trống = xem cả tờ khai và giấy tờ. Cả hai `false` → 400 `ai.invalid_input`.
+- **Cách làm:** BE đọc hồ sơ bằng token của người dân (`GET /api/v1/applications/{id}`, `GET /api/v1/applications/{id}/contents`, tải tờ khai qua `api/v1/citizen/submissions/{id}/download-docx`, giấy tờ qua `api/v1/supporting-documents/{id}/download`). Giới hạn giống `dossier-assist`: tối đa 8 tệp, 5 tệp ảnh/PDF, tổng 12 MiB ảnh/PDF, 60.000 ký tự chữ, mỗi tệp ≤ 8 MiB. Tệp vượt giới hạn hoặc chưa có trong kho thì nằm trong `files` với `analyzed=false` và `skipReason`.
+- **200:**
+
+```jsonc
+{
+  "applicationId": "…", "analyzedAt": "…", "applicationStatus": "DRAFT", "model": "…",
+  "overall": "NO_POINTS_FOUND | HAS_POINTS_TO_REVIEW | NOT_ENOUGH_DATA",
+  "summary": "AI hỗ trợ đã xem 4 tệp và thấy 2 điểm bạn nên xem lại.",
+  "items": [ // mỗi mục checklist một phần tử; checklistId = null là "Tệp chưa gắn mục giấy tờ"
+    { "checklistId": "…", "title": "Bản sao CCCD", "required": true,
+      "files": [{ "kind": "SUPPORTING_DOCUMENT", "id": "…", "fileName": "cccd.jpg", "analyzed": true, "skipReason": null }],
+      "points": [{ "severity": "SHOULD_REVIEW", "message": "Ảnh mặt sau bị lóa.", "howToFix": "Chụp lại nơi đủ sáng." }] }
+  ],
+  "generalPoints": [{ "severity": "INFO", "message": "…", "howToFix": null }],
+  "crossChecks": [{ "field": "Số định danh", "valueInForm": "0012…890", "valueInDocument": "0012…890", "sourceDocument": "cccd.jpg", "result": "MATCH", "note": null }],
+  "missingRequired": ["Giấy chứng sinh"],
+  "disclaimer": "Kết quả do AI tạo ra chỉ mang tính hỗ trợ, không phải kết quả tiền kiểm hay quyết định của cán bộ. Bạn tự kiểm tra lại trước khi gửi.",
+  "cached": false
+}
+```
+
+  - `overall = NO_POINTS_FOUND` hiển thị "AI chưa thấy điểm cần xem lại"; `HAS_POINTS_TO_REVIEW` → "AI gợi ý bạn xem lại"; `NOT_ENOUGH_DATA` → "AI chưa đủ dữ liệu để hỗ trợ".
+  - BE luôn thêm vào `missingRequired` các mục bắt buộc chưa có tệp phân tích được, và không trả `NO_POINTS_FOUND` khi còn mục thiếu, còn `MISMATCH` hoặc điểm `SHOULD_REVIEW`.
+  - Dãy số từ 9 chữ số trở lên (số định danh, số giấy tờ, số điện thoại) được che: giữ 4 số đầu, 3 số cuối.
+  - `cached = true`: tệp và hồ sơ chưa đổi so với lần rà soát trước (trong 24 giờ), BE trả lại kết quả cũ, **không tốn lượt**.
+- **Lỗi thường gặp:**
+  - 403 `ai.not_application_owner` hoặc 404 `ai.document_access_failed`: không phải hồ sơ của người gọi.
+  - 409 `ai.application_not_editable`: hồ sơ đã gửi/đang kiểm tra. FE ẩn nút khi trạng thái khác `DRAFT`/`NEED_REVISION`.
+  - 422 `ai.dossier_empty`: chưa có tệp nào để xem.
+  - 429 `ai.feature_quota_exceeded`: hết **3 lượt rà soát/ngày/người** (`Assistant:DailyCitizenAssistPerUser`). Lượt này **không trừ** vào 30 lượt chung của chat/CCCD/kiểm giấy tờ. 429 `ai.daily_limit_reached`: hết trần toàn hệ thống.
+  - 504 `ai.timeout`: AI chậm (tối đa 150 giây). FE đặt timeout 180 giây, cho thử lại thủ công, không tự gọi lại.
+
+### POST `/api/v1/ai-ocr/documents/verify` (thay đổi, tương thích ngược)
+
+- Nhận thêm **giấy tờ Word (DOCX)**: BE trích chữ và gửi cho AI (trước đây trả 415). DOCX không có chữ → 422 `ai.docx_empty`.
+- Response thêm: `howToFix: string[]` (gợi ý khắc phục), `disclaimer: string`, `cached: boolean`. Giữ `isValid` để không vỡ FE cũ, nhưng FE hiển thị `isValid=true` là **"AI chưa thấy điểm cần xem lại"**, `false` là **"AI gợi ý bạn xem lại"**.
+- AI được gửi thêm yêu cầu kèm theo của mục (bản chính/bản sao, số lượng, điều kiện, ghi chú) để đối chiếu.
+- **Người dân (chủ hồ sơ)** chỉ gọi được khi hồ sơ ở `DRAFT`/`NEED_REVISION`; khác → 409 `ai.application_not_editable`. Cán bộ không bị giới hạn này.
+- Kết quả của cùng tệp (cùng nội dung, cùng mục) được giữ 24 giờ trong bộ nhớ: gọi lại trả `cached=true`, không tốn lượt.
+- Báo cáo `GET /api/v1/ai/knowledge/usage` có thêm `dailyCitizenAssistPerUser`; thao tác rà soát của người dân ghi log với `operation = CITIZEN_ASSIST`.
+
+**Triển khai:** chỉ deploy AIOCR; không migration, không SQL, không sửa gateway (route `/api/v1/ai-ocr/**` đã có). Cấu hình tùy chọn `Assistant__DailyCitizenAssistPerUser` (mặc định 3, 0 = không giới hạn riêng).
+
+## AI hỗ trợ điền từng dòng tờ khai — 11/12/2026 (AI-FORM-LINE-01)
+
+### POST `/api/v1/ai-ocr/form-lines/assist` (mới)
+
+- **Mục đích:** như cán bộ một cửa đứng cạnh chỉ từng dòng. Người dân đang điền tờ khai trực tuyến (`DocxOnlineEditor`), đặt con trỏ vào một dòng chưa hiểu, bấm **"AI hỗ trợ dòng này"**. AI chỉ giải thích dòng đó: hỏi gì, ghi gì, lấy thông tin ở giấy tờ nào, ví dụ (dữ liệu giả), lỗi hay gặp, khi nào nên hỏi cán bộ. Người dân hỏi tiếp được về dòng đó.
+- **Ai dùng:** người dân, chủ hồ sơ, hồ sơ ở `DRAFT`/`NEED_REVISION`. Màn cán bộ và chế độ chỉ xem không có nút.
+- **Body:**
+
+```jsonc
+{
+  "applicationId": "…", "checklistId": "…",   // mục giấy tờ có mẫu tờ khai
+  "templateId": "…",                         // formTemplateId của mục (hoặc của một phần tử trong forms[])
+  "lineKey": "1A2B3C4D",                     // paraId của đoạn trong editor; bỏ trống nếu editor không có
+  "lineText": "Nơi cư trú: ……",              // chữ hiện tại của dòng, 1–500 ký tự
+  "conversation": [ { "role": "user|assistant", "content": "…" } ],  // các lượt trước của CÙNG dòng, tối đa 6; rỗng ở lần bấm đầu
+  "question": null                           // null ở lần bấm đầu; hỏi tiếp thì 1–1000 ký tự
+}
+```
+
+- **Cách BE tìm dòng:** tải **phôi mẫu gốc** (`api/v1/public/form-templates/{templateId}/download-docx`), tách các đoạn có chữ kèm `w14:paraId`. Khớp `lineKey` với `paraId` (không phân biệt hoa thường); không có/không khớp thì so chữ: nguyên dòng → nhãn trước dấu `:` → dòng mẫu là phần đầu của dòng đang hỏi. Khớp được thì AI nhận **dòng mẫu gốc**, tiêu đề phần, 3 dòng trước và 3 dòng sau trong mẫu; BE **không gửi** chữ người dân đã điền ở dòng đó hay các dòng khác. Không khớp thì AI nhận `lineText` (đánh dấu là dữ liệu không tin cậy) và `matchedTemplateLine = false`.
+- **Nguồn kiến thức:** khi `Knowledge:RagEnabled = true`, BE tìm nguồn theo tên thủ tục + nhãn dòng + câu hỏi, chỉ giữ nguồn của đúng thủ tục và nguồn chung (tối đa 5). RAG tắt thì AI chỉ giải thích theo chữ của mẫu, không nêu phí/thời hạn/quy định, `grounded = false`.
+- **200:**
+
+```jsonc
+{
+  "lineText": "Nơi cư trú: ……", "matchedTemplateLine": true,
+  "answer": "Dòng này hỏi địa chỉ nơi bạn đang sinh sống…",
+  "howToWrite": ["Ghi theo thứ tự số nhà, đường, phường, tỉnh/thành phố."],
+  "example": "Số 12, đường Trần Phú, phường A, thành phố B",   // dữ liệu giả; có thể null
+  "commonMistakes": ["Ghi quê quán thay cho nơi cư trú."],
+  "lookAt": ["Căn cước", "Thông tin cư trú trên VNeID"],
+  "askOfficerWhen": "Nếu bạn chưa đăng ký tạm trú, hãy hỏi cán bộ một cửa.",  // có thể null
+  "suggestedQuestions": ["Tôi ở trọ thì ghi thế nào?"],   // 0–3
+  "citations": [{ "index": 1, "documentId": "…", "title": "…", "sourceType": "PROCEDURE", "procedureId": "…", "chunkId": "…", "heading": "…", "score": 0.71 }],
+  "grounded": true,
+  "disclaimer": "Gợi ý do AI tạo ra chỉ mang tính hỗ trợ cho dòng bạn hỏi. Bạn tự quyết định nội dung điền và chịu trách nhiệm về thông tin khai.",
+  "cached": false
+}
+```
+
+  - `cached = true`: lần bấm đầu của cùng dòng mẫu (cùng mẫu, cùng nội dung tệp mẫu, cùng thủ tục/trường hợp) đã có người hỏi trong 7 ngày; trả lại kết quả, **không tốn lượt**. Hỏi tiếp không bao giờ dùng cache.
+- **FE giữ hội thoại** theo `lineKey` (hoặc chữ dòng) trong phiên mở editor và gửi lại `conversation` mỗi lượt; BE không lưu câu hỏi, câu trả lời hay `lineText`.
+- **Lỗi:** 400 `ai.invalid_input` (thiếu id, `lineText` rỗng/quá dài, `lineKey` không phải hex, quá 6 lượt, hỏi tiếp mà `question` rỗng, role sai); 403 `ai.not_application_owner`; 404 `ai.checklist_not_found`, `ai.template_not_in_checklist`, `ai.template_not_found`; 409 `ai.application_not_editable`; 422 `ai.template_unreadable`; 429 `ai.feature_quota_exceeded` (hết **20 lượt/ngày/người**, `Assistant:DailyFormLineAssistPerUser`, không trừ lượt chat) hoặc `ai.daily_limit_reached`; 502 `ai.invalid_response`; 504 `ai.timeout`.
+- Báo cáo `GET /api/v1/ai/knowledge/usage` thêm `dailyFormLineAssistPerUser`; log thao tác `FORM_LINE_ASSIST`.
+
+**Triển khai:** chỉ deploy AIOCR; không migration, không sửa gateway. Cấu hình tùy chọn `Assistant__DailyFormLineAssistPerUser` (mặc định 20).
