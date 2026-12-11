@@ -77,6 +77,7 @@ public static class CitizenAssist
     /// <summary>Ghép kết quả mô hình với danh sách tệp thật của hồ sơ, che số dài, bổ sung mục bắt buộc chưa có tệp và hậu kiểm kết luận.</summary>
     public static CitizenAssistResult Build(DossierBundle bundle, CitizenModelReview review, string model, DateTime analyzedAt)
     {
+        review = Guard(bundle, review);
         static CitizenAssistPoint Point(CitizenModelPoint p) => new(p.Severity, Mask(p.Message)!, Mask(p.HowToFix));
         static CitizenAssistFile File(DossierFile f) => new(f.Kind, f.Id, f.FileName, f.SkipReason is null, f.SkipReason);
         static string Key(string? s) => (s ?? "").Trim().ToLowerInvariant();
@@ -102,4 +103,27 @@ public static class CitizenAssist
         return new(bundle.ApplicationId, analyzedAt, bundle.ApplicationStatus, model, overall, Mask(review.Summary)!, items.ToArray(),
             general, checks, missing, Disclaimer);
     }
+
+    // AI-DOSSIER-GUARD-01 cho người dân: tệp giống tờ khai nằm ở mục giấy tờ → điểm SHOULD_REVIEW của đúng mục, bỏ đối chiếu lấy từ tệp đó;
+    // mục AI gọi là "thiếu" nhưng đã có tệp → điểm "có thể sai loại" thay vì "thiếu".
+    internal static CitizenModelReview Guard(DossierBundle bundle, CitizenModelReview review)
+    {
+        var copies = DossierGuard.FormCopies(bundle);
+        var wrongType = review.MissingRequired.Select(m => (Missing: m, Item: DossierGuard.ItemWithFile(bundle, m))).Where(x => x.Item is not null).ToArray();
+        var added = copies.Select(c => new CitizenModelPoint(c.ChecklistTitle, CitizenPointSeverities.ShouldReview,
+                $"Tệp \"{c.File.FileName}\" có nội dung giống tờ khai, không phải giấy tờ mục này yêu cầu.",
+                $"Thay bằng ảnh hoặc bản scan của giấy tờ \"{c.ChecklistTitle}\" thật."))
+            .Concat(wrongType.Where(x => !copies.Any(c => c.File.ChecklistId == x.Item!.Id)).Select(x => new CitizenModelPoint(x.Item!.Title, CitizenPointSeverities.ShouldReview,
+                "Mục này đã có tệp nhưng AI không thấy đúng loại giấy tờ yêu cầu.", "Mở tệp đã tải lên và kiểm tra lại đúng giấy tờ của mục này.")))
+            .ToArray();
+        if (added.Length == 0 && copies.Length == 0) return review;
+        return review with
+        {
+            Points = review.Points.Concat(added).ToArray(),
+            MissingRequired = review.MissingRequired.Except(wrongType.Select(x => x.Missing)).ToArray(),
+            CrossChecks = review.CrossChecks.Where(c => !DossierGuard.FromCopy(c.SourceDocument, copies)).ToArray(),
+            Overall = review.Overall == CitizenAssessments.NoPointsFound ? CitizenAssessments.HasPointsToReview : review.Overall
+        };
+    }
+
 }

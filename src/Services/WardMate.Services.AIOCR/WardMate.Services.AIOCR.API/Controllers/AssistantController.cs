@@ -69,7 +69,8 @@ public sealed class AssistantController(ICccdExtractionService cccd, IDocumentPr
         var bundle = await dossiers.Load(applicationId, UserId, options, Request.Headers.Authorization.ToString(), ct);
         if (!bundle.Files.Any(f => f.SkipReason is null))
             throw new AiFailure(422, "ai.dossier_empty", "Hồ sơ chưa có tờ khai hoặc giấy tờ nào phân tích được.");
-        var (review, model) = await reviewer.Review(bundle, ct);
+        var (modelReview, model) = await reviewer.Review(bundle, ct);
+        var review = DossierGuard.Apply(bundle, modelReview);
         var files = bundle.Files.Select(f => new DossierFileSummary(f.Kind, f.Id, f.ChecklistId, f.ChecklistTitle, f.FileName, f.SkipReason is null, f.SkipReason)).ToArray();
         return Ok(new DossierAssistResult(applicationId, DateTime.UtcNow, bundle.ApplicationStatus, model, review.OverallAssessment, review.Summary,
             files, review.ExtractedFields, review.CrossChecks, review.MissingItems, review.Issues, review.SuggestedComment, DossierDisclaimer));

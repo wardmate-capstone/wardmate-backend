@@ -82,7 +82,8 @@ public sealed class DossierSource(HttpClient http, IConfiguration config) : IDos
 
     private static DossierChecklistItem[] Checklist(WorkflowApplication application) => application.Checklists!
         .Select(c => new DossierChecklistItem(c.Id, c.Title ?? "", c.IsRequired,
-            CitizenAssist.Requirement(c.DocumentCopyType, c.Quantity, c.QuantityText, c.ConditionNote, c.ItemNote))).ToArray();
+            CitizenAssist.Requirement(c.DocumentCopyType, c.Quantity, c.QuantityText, c.ConditionNote, c.ItemNote),
+            c.FormTemplateId is not null || c.Forms is { Length: > 0 })).ToArray();
 
     // Applies the per-request limits (files, images/PDF, total text) in the order files are added.
     private sealed class Collector(DossierSource source, Uri documents, string bearer, DossierChecklistItem[] checklist, CancellationToken ct)
@@ -168,7 +169,8 @@ public sealed class DossierSource(HttpClient http, IConfiguration config) : IDos
 
     private sealed record WorkflowApplication(Guid Id, Guid UserId, string Status, string? ProcedureTitle, Guid? AssignedOfficerId, ChecklistItem[]? Checklists);
     private sealed record ChecklistItem(Guid Id, string? Title, bool IsRequired, string? DocumentCopyType = null, int Quantity = 1,
-        string? QuantityText = null, string? ConditionNote = null, string? ItemNote = null);
+        string? QuantityText = null, string? ConditionNote = null, string? ItemNote = null, Guid? FormTemplateId = null, ChecklistForm[]? Forms = null);
+    private sealed record ChecklistForm(Guid? FormTemplateId);
     private sealed record SubmissionLink(Guid Id, Guid? ApplicationId, Guid? ChecklistId, string? FileName, DateTime? SubmittedAt);
     private sealed record SupportingLink(Guid Id, Guid ApplicationId, Guid? ChecklistId, string? FileName, string? ContentType, DateTime CreatedAtUtc);
     private sealed record ContentItem(Guid Id, Guid? ChecklistId, string? FileName, bool FileExists, DateTime? CreatedAtUtc);

@@ -23,7 +23,8 @@ public static class CrossCheckResults
 // One file the officer is allowed to read. Text is set for DOCX (extracted on the server); Bytes for PDF/PNG/JPEG.
 public sealed record DossierFile(string Kind, Guid Id, Guid? ChecklistId, string? ChecklistTitle, string FileName,
     string? Text, byte[]? Bytes, string? SkipReason);
-public sealed record DossierChecklistItem(Guid Id, string Title, bool IsRequired, string? Requirement = null);
+// IsFormItem: mục có mẫu tờ khai (formTemplateId hoặc forms[]), khác mục giấy tờ cần ảnh/bản scan.
+public sealed record DossierChecklistItem(Guid Id, string Title, bool IsRequired, string? Requirement = null, bool IsFormItem = false);
 public sealed record DossierBundle(Guid ApplicationId, string ApplicationStatus, string ProcedureTitle,
     IReadOnlyList<DossierChecklistItem> Checklist, IReadOnlyList<DossierFile> Files);
 
