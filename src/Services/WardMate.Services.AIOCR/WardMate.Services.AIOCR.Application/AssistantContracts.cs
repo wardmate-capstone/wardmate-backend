@@ -2,7 +2,10 @@ namespace WardMate.Services.AIOCR.Application;
 
 public sealed record CccdResult(string? CitizenId, string? FullName, string? DateOfBirth, string? Gender,
     string? Nationality, string? PlaceOfOrigin, string? PlaceOfResidence, string? DateOfExpiry, double ConfidenceScore);
-public sealed record VerificationResult(bool IsValid, string DocumentTypeDetected, string[] QualityIssues, double Confidence, Guid? ChecklistId = null, string? ExpectedType = null);
+// AI-CITIZEN-PRECHECK-01: IsValid=true chỉ nghĩa là "AI chưa thấy điểm cần xem lại", không phải kết luận hợp lệ. HowToFix là gợi ý
+// khắc phục ngắn; Disclaimer luôn có; Cached=true khi trả lại kết quả cũ của cùng tệp (không tốn lượt AI).
+public sealed record VerificationResult(bool IsValid, string DocumentTypeDetected, string[] QualityIssues, double Confidence, Guid? ChecklistId = null, string? ExpectedType = null,
+    string[]? HowToFix = null, string? Disclaimer = null, bool Cached = false);
 // Owner of anonymous chat sessions. A signed-in token never carries this id (sub must be a non-empty GUID).
 public static class ChatOwners { public static readonly Guid Guest = Guid.Empty; }
 public sealed record ChatInput(string Message, Guid? ConversationId, string WardCode);
@@ -39,7 +42,8 @@ public interface ICccdExtractionService
 }
 public interface IDocumentPreValidationService
 {
-    Task<VerificationResult> Verify(Stream file, string expectedType, CancellationToken ct);
+    // requirement: yêu cầu kèm theo của mục checklist (bản chính/bản sao, số lượng, ghi chú), có thể null.
+    Task<VerificationResult> Verify(Stream file, string expectedType, string? requirement, CancellationToken ct);
 }
 public interface IAssistantModel
 {
@@ -60,4 +64,5 @@ public interface IAuthorizedDocumentSource
     Task<ChecklistDocument> Download(Guid applicationId, Guid documentId, string bearer, CancellationToken ct);
 }
 
-public sealed record ChecklistDocument(byte[] Bytes, Guid ChecklistId, string ExpectedType);
+// Requirement: yêu cầu kèm theo của mục (bản chính/bản sao, số lượng, ghi chú); IsOwner: người gọi là chủ hồ sơ.
+public sealed record ChecklistDocument(byte[] Bytes, Guid ChecklistId, string ExpectedType, string? Requirement = null, bool IsOwner = false);

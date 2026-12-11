@@ -16,4 +16,4 @@ public sealed record AiUsageDay(DateOnly Date, string Operation, int Success, in
     long PromptTokens, long OutputTokens, long TotalTokens);
 public sealed record AiUsageReport(DateOnly From, DateOnly To, int DailyRequestsPerUser, int DailyRequestsTotal,
     int MaxOutputTokens, int UsedToday, IReadOnlyList<AiUsageDay> Days, int DailyGuestRequestsTotal = 0,
-    int DailyGuestRequestsPerIp = 0, int GuestUsedToday = 0);
+    int DailyGuestRequestsPerIp = 0, int GuestUsedToday = 0, int DailyCitizenAssistPerUser = 0, int DailyFormLineAssistPerUser = 0);

@@ -23,7 +23,7 @@ public static class CrossCheckResults
 // One file the officer is allowed to read. Text is set for DOCX (extracted on the server); Bytes for PDF/PNG/JPEG.
 public sealed record DossierFile(string Kind, Guid Id, Guid? ChecklistId, string? ChecklistTitle, string FileName,
     string? Text, byte[]? Bytes, string? SkipReason);
-public sealed record DossierChecklistItem(Guid Id, string Title, bool IsRequired);
+public sealed record DossierChecklistItem(Guid Id, string Title, bool IsRequired, string? Requirement = null);
 public sealed record DossierBundle(Guid ApplicationId, string ApplicationStatus, string ProcedureTitle,
     IReadOnlyList<DossierChecklistItem> Checklist, IReadOnlyList<DossierFile> Files);
 
@@ -42,6 +42,8 @@ public interface IDossierSource
 {
     // Reads with the caller's bearer token only; Workflow and DocumentForm decide what the caller may see.
     Task<DossierBundle> Load(Guid applicationId, Guid officerId, DossierAssistOptions options, string bearer, CancellationToken ct);
+    // AI-CITIZEN-PRECHECK-01: chủ hồ sơ tự đọc hồ sơ của mình (DRAFT/NEED_REVISION) bằng token của chính họ.
+    Task<DossierBundle> LoadForCitizen(Guid applicationId, Guid citizenId, DossierAssistOptions options, string bearer, CancellationToken ct);
 }
 
 public interface IDossierReviewer

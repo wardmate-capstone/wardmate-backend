@@ -25,6 +25,18 @@ public sealed class AiUsageService(DbContextOptions<ChatDbContext> options, ICon
     public static int Total(IConfiguration c) => Math.Clamp(c.GetValue("Assistant:DailyRequestsTotal", DefaultTotal), 0, 1_000_000);
     public static int GuestTotal(IConfiguration c) => Math.Clamp(c.GetValue("Assistant:DailyGuestRequestsTotal", DefaultGuestTotal), 0, 1_000_000);
     public static int GuestPerIp(IConfiguration c) => Math.Clamp(c.GetValue("Assistant:DailyGuestRequestsPerIp", DefaultGuestPerIp), 0, 10_000);
+    public const int DefaultCitizenAssistPerUser = 3;
+    public static int CitizenAssistPerUser(IConfiguration c) => Math.Clamp(c.GetValue("Assistant:DailyCitizenAssistPerUser", DefaultCitizenAssistPerUser), 0, 1_000);
+    /// <summary>Hạn mức riêng mỗi người/ngày của thao tác; null = dùng lượt chung DailyRequestsPerUser. 0 = không giới hạn.</summary>
+    public const int DefaultFormLineAssistPerUser = 20;
+    public static int FormLineAssistPerUser(IConfiguration c) => Math.Clamp(c.GetValue("Assistant:DailyFormLineAssistPerUser", DefaultFormLineAssistPerUser), 0, 1_000);
+    public static int? OwnLimit(string operation, IConfiguration c) => operation switch
+    {
+        AiOperations.CitizenAssist => CitizenAssistPerUser(c),
+        AiOperations.FormLineAssist => FormLineAssistPerUser(c),
+        _ => null
+    };
+    public static string FeatureName(string operation) => operation == AiOperations.FormLineAssist ? "AI hỗ trợ điền tờ khai" : "AI hỗ trợ rà soát hồ sơ";
     public static int MaxOutputTokens(IConfiguration c) => Math.Clamp(c.GetValue("Gemini:MaxOutputTokens", DefaultMaxOutputTokens), 256, 8192);
 
     private bool Configured => !string.IsNullOrWhiteSpace(config.GetConnectionString("AiOcrDatabase"));
@@ -42,7 +54,8 @@ public sealed class AiUsageService(DbContextOptions<ChatDbContext> options, ICon
     {
         // Without the AIOCR database there is nowhere to count; chat already requires it, CCCD/verify then run unlimited.
         if (!Configured || !AiOperations.Limited.Contains(operation)) return;
-        var perUser = PerUser(config); var total = Total(config);
+        var own = OwnLimit(operation, config);
+        var perUser = own ?? PerUser(config); var total = Total(config);
         var guest = IsGuest; var guestTotal = guest ? GuestTotal(config) : 0; var guestPerIp = guest ? GuestPerIp(config) : 0;
         if (perUser == 0 && total == 0 && guestTotal == 0 && guestPerIp == 0) return;
         var since = TodayStartUtc(); var user = Caller;
@@ -51,8 +64,17 @@ public sealed class AiUsageService(DbContextOptions<ChatDbContext> options, ICon
             .Where(x => x.CreatedAt >= since && x.Outcome != AiOutcomes.Rejected && AiOperations.Limited.Contains(x.Operation));
         if (total > 0 && await today.CountAsync(ct) >= total)
             await Reject(operation, "ai.daily_limit_reached", "Hệ thống đã dùng hết lượt AI miễn phí hôm nay. Vui lòng thử lại vào ngày mai.", ct);
-        if (perUser > 0 && user is Guid id && await today.CountAsync(x => x.UserId == id, ct) >= perUser)
-            await Reject(operation, "ai.quota_exceeded", $"Bạn đã dùng hết {perUser} lượt AI hôm nay. Vui lòng thử lại vào ngày mai.", ct);
+        // AI-QUOTA-SPLIT-01: thao tác có hạn mức riêng chỉ đếm chính nó; lượt chung không đếm các thao tác đó.
+        if (perUser > 0 && user is Guid id)
+        {
+            var used = own is null
+                ? await today.CountAsync(x => x.UserId == id && !AiOperations.SeparateQuota.Contains(x.Operation), ct)
+                : await today.CountAsync(x => x.UserId == id && x.Operation == operation, ct);
+            if (used >= perUser)
+                await Reject(operation, own is null ? "ai.quota_exceeded" : "ai.feature_quota_exceeded", own is null
+                    ? $"Bạn đã dùng hết {perUser} lượt AI hôm nay. Vui lòng thử lại vào ngày mai."
+                    : $"Bạn đã dùng hết {perUser} lượt {FeatureName(operation)} hôm nay. Vui lòng thử lại vào ngày mai.", ct);
+        }
         if (!guest) return;
         if (guestTotal > 0 && await today.CountAsync(x => x.UserId == null, ct) >= guestTotal)
             await Reject(operation, "ai.guest_limit_reached", "Lượt hỏi đáp cho khách hôm nay đã hết. Vui lòng đăng nhập để tiếp tục hoặc thử lại vào ngày mai.", ct);
@@ -119,7 +141,7 @@ public sealed class AiUsageService(DbContextOptions<ChatDbContext> options, ICon
             && x.Outcome != AiOutcomes.Rejected && AiOperations.Limited.Contains(x.Operation), ct);
         return new(from, to, PerUser(config), Total(config), MaxOutputTokens(config), used, rows
             .Select(r => new AiUsageDay(DateOnly.FromDateTime(r.Day), r.Operation, r.Success, r.Failed, r.Rejected, r.Prompt, r.Output, r.Total))
-            .OrderBy(x => x.Date).ThenBy(x => x.Operation).ToList(), GuestTotal(config), GuestPerIp(config), guestUsed);
+            .OrderBy(x => x.Date).ThenBy(x => x.Operation).ToList(), GuestTotal(config), GuestPerIp(config), guestUsed, CitizenAssistPerUser(config), FormLineAssistPerUser(config));
     }
 
     private static string Clip(string value, int max) => value.Length <= max ? value : value[..max];

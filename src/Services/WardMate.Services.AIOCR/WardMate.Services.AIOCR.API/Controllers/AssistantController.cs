@@ -3,12 +3,14 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using WardMate.Services.AIOCR.Application;
+using WardMate.Services.AIOCR.Infrastructure;
 
 namespace WardMate.Services.AIOCR.API.Controllers;
 
 [ApiController, Authorize, EnableRateLimiting("assistant"), ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AssistantController(ICccdExtractionService cccd, IDocumentPreValidationService validator,
-    IAuthorizedDocumentSource documents, IChatService chat, IDossierSource dossiers, IDossierReviewer reviewer) : ControllerBase
+    IAuthorizedDocumentSource documents, IChatService chat, IDossierSource dossiers, IDossierReviewer reviewer,
+    ICitizenDossierReviewer citizenReviewer, AssistResultCache cache, IFormLineAssistService formLines) : ControllerBase
 {
     private const string DossierDisclaimer = "Kết quả do AI tạo để cán bộ tham khảo khi kiểm tra giấy tờ; không phải quyết định hành chính. Cán bộ tự kiểm tra và quyết định nội dung nhận xét.";
     private Guid UserId => Guid.Parse(User.FindFirst("sub")!.Value);
@@ -27,10 +29,34 @@ public sealed class AssistantController(ICccdExtractionService cccd, IDocumentPr
     {
         if (input.ApplicationId == Guid.Empty || input.DocumentId == Guid.Empty)
             throw new AiFailure(400, "ai.invalid_input", "Cần ApplicationId và DocumentId hợp lệ.");
+        // Quyền và trạng thái được kiểm tra khi tải tệp, trước khi tra cache.
         var document = await documents.Download(input.ApplicationId, input.DocumentId, Request.Headers.Authorization.ToString(), ct);
+        var key = AssistResultCache.VerifyKey(input.DocumentId, document.ChecklistId, document.ExpectedType, document.Requirement, document.Bytes);
+        if (cache.TryGet<VerificationResult>(key, out var hit)) return Ok(hit with { Cached = true });
         await using var stream = new MemoryStream(document.Bytes, writable: false);
-        var result = await validator.Verify(stream, document.ExpectedType, ct);
-        return Ok(result with { ChecklistId = document.ChecklistId, ExpectedType = document.ExpectedType });
+        var result = await validator.Verify(stream, document.ExpectedType, document.Requirement, ct);
+        result = result with { ChecklistId = document.ChecklistId, ExpectedType = document.ExpectedType, Disclaimer = Application.CitizenAssist.VerifyDisclaimer, Cached = false };
+        cache.Set(key, result);
+        return Ok(result);
+    }
+    // AI-CITIZEN-PRECHECK-01: người dân (chủ hồ sơ) nhờ AI hỗ trợ rà soát cả hồ sơ khi còn sửa được (DRAFT/NEED_REVISION).
+    // Chỉ để tham khảo: không sửa hồ sơ, không chặn việc gửi. Hạn mức riêng Assistant:DailyCitizenAssistPerUser; kết quả cũ trả lại khi tệp chưa đổi.
+    [HttpPost("/api/v1/ai-ocr/applications/{applicationId:guid}/citizen-assist"), RequestSizeLimit(4096)]
+    public async Task<ActionResult<CitizenAssistResult>> CitizenAssist(Guid applicationId,
+        [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] DossierAssistRequest? input, CancellationToken ct)
+    {
+        var options = new DossierAssistOptions(input?.IncludeSubmissions ?? true, input?.IncludeSupportingDocuments ?? true);
+        if (!options.IncludeSubmissions && !options.IncludeSupportingDocuments)
+            throw new AiFailure(400, "ai.invalid_input", "Cần chọn ít nhất tờ khai hoặc giấy tờ kèm theo.");
+        var bundle = await dossiers.LoadForCitizen(applicationId, UserId, options, Request.Headers.Authorization.ToString(), ct);
+        if (!bundle.Files.Any(f => f.SkipReason is null))
+            throw new AiFailure(422, "ai.dossier_empty", "Hồ sơ chưa có tờ khai hoặc giấy tờ nào để AI hỗ trợ xem.");
+        var key = AssistResultCache.CitizenKey(bundle, options);
+        if (cache.TryGet<CitizenAssistResult>(key, out var hit)) return Ok(hit with { Cached = true });
+        var (review, model) = await citizenReviewer.ReviewForCitizen(bundle, ct);
+        var result = Application.CitizenAssist.Build(bundle, review, model, DateTime.UtcNow);
+        cache.Set(key, result);
+        return Ok(result);
     }
     // AI-OFFICER-ASSIST-01: reference-only review of the whole dossier (DOCX forms + supporting files) for the assigned officer.
     [HttpPost("/api/v1/ai-ocr/applications/{applicationId:guid}/dossier-assist"), RequestSizeLimit(4096)]
@@ -48,6 +74,11 @@ public sealed class AssistantController(ICccdExtractionService cccd, IDocumentPr
         return Ok(new DossierAssistResult(applicationId, DateTime.UtcNow, bundle.ApplicationStatus, model, review.OverallAssessment, review.Summary,
             files, review.ExtractedFields, review.CrossChecks, review.MissingItems, review.Issues, review.SuggestedComment, DossierDisclaimer));
     }
+    // AI-FORM-LINE-01: người dân (chủ hồ sơ, DRAFT/NEED_REVISION) hỏi AI hỗ trợ MỘT dòng của tờ khai đang điền trực tuyến.
+    // Không lưu câu hỏi; hạn mức riêng Assistant:DailyFormLineAssistPerUser; lần bấm đầu của dòng mẫu được dùng chung cache 7 ngày.
+    [HttpPost("/api/v1/ai-ocr/form-lines/assist"), RequestSizeLimit(98304)]
+    public async Task<ActionResult<FormLineAssistResult>> FormLineAssist(FormLineAssistInput input, CancellationToken ct) =>
+        Ok(await formLines.Assist(UserId, input, Request.Headers.Authorization.ToString(), ct));
     // Public: citizens may ask without signing in. Guest turns are kept under ChatOwners.Guest and can only be continued
     // with the returned conversationId; history endpoints stay signed-in only.
     [HttpPost("/api/v1/ai/chat/completions"), AllowAnonymous, RequestSizeLimit(32768)]

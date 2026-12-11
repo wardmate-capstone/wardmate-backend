@@ -70,6 +70,14 @@ public static class AssistantRegistration
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         // AI-OFFICER-ASSIST-01: dossier review for the assigned officer.
         services.AddScoped<IDossierReviewer>(s => s.GetRequiredService<GeminiAssistant>());
+        // AI-CITIZEN-PRECHECK-01: người dân tự nhờ AI hỗ trợ rà soát; kết quả AI hỗ trợ giữ trong bộ nhớ 24 giờ.
+        services.AddScoped<ICitizenDossierReviewer>(s => s.GetRequiredService<GeminiAssistant>());
+        services.AddSingleton<AssistResultCache>();
+        // AI-FORM-LINE-01: AI hỗ trợ điền từng dòng tờ khai.
+        services.AddScoped<IFormLineAssistant>(s => s.GetRequiredService<GeminiAssistant>());
+        services.AddScoped<IFormLineAssistService, FormLineAssistService>();
+        services.AddHttpClient<IFormLineSource, FormLineSource>(h => { h.Timeout = TimeSpan.FromSeconds(60); h.MaxResponseContentBufferSize = 2 * 1024 * 1024; })
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddHttpClient<IDossierSource, DossierSource>(h => { h.Timeout = TimeSpan.FromSeconds(GeminiAssistant.HttpClientTimeoutSeconds); h.MaxResponseContentBufferSize = 2 * 1024 * 1024; })
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         // Knowledge base (TASK-28): sources, import and chunking; embeddings/vector search come with TASK-29.

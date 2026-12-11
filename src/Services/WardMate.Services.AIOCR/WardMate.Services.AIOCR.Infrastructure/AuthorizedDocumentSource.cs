@@ -26,7 +26,7 @@ public sealed class AuthorizedDocumentSource(HttpClient http, IConfiguration con
             throw new AiFailure(503, "ai.workflow_not_configured", "Chưa cấu hình ApplicationWorkflow.");
         using var owned = Request(workflow, $"api/v1/applications/{applicationId}", bearer);
         using var ownResponse = await http.SendAsync(owned, ct);
-        WorkflowDocument? application;
+        WorkflowDocument? application; var owner = false;
         if (ownResponse.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden)
         {
             using var officer = Request(workflow, $"api/v1/officer/applications/{applicationId}", bearer);
@@ -35,7 +35,7 @@ public sealed class AuthorizedDocumentSource(HttpClient http, IConfiguration con
         }
         else
         {
-            Check(ownResponse);
+            Check(ownResponse); owner = true;
             application = await ownResponse.Content.ReadFromJsonAsync<WorkflowDocument>(cancellationToken: ct);
         }
         if (application is null || application.Id != applicationId || application.Checklists is null)
@@ -43,12 +43,16 @@ public sealed class AuthorizedDocumentSource(HttpClient http, IConfiguration con
         var matching = application.Checklists.Where(x => x.Id == checklistId).ToArray();
         if (matching.Length != 1 || string.IsNullOrWhiteSpace(matching[0].Title))
             throw new AiFailure(409, "ai.checklist_mismatch", "Không tìm thấy yêu cầu giấy tờ trong checklist hồ sơ. Hãy đối soát lại.");
+        // AI-CITIZEN-PRECHECK-01: người dân chỉ nhờ AI kiểm khi còn sửa được hồ sơ; cán bộ không bị giới hạn này.
+        if (owner && !CitizenAssist.CitizenEditable(application.Status)) throw CitizenAssist.NotEditable();
         var expectedType = matching[0].Title.Trim();
+        var c = matching[0];
+        var requirement = CitizenAssist.Requirement(c.DocumentCopyType, c.Quantity, c.QuantityText, c.ConditionNote, c.ItemNote);
         using var download = Request(root, $"api/v1/supporting-documents/{documentId}/download", bearer);
         using var response = await http.SendAsync(download, HttpCompletionOption.ResponseHeadersRead, ct); Check(response);
         if (response.Content.Headers.ContentLength > 8 * 1024 * 1024) throw new AiFailure(413, "ai.file_too_large", "File tối đa 8 MiB.");
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        return new(await GeminiAssistant.ReadBounded(stream, ct), checklistId, expectedType);
+        return new(await GeminiAssistant.ReadBounded(stream, ct), checklistId, expectedType, requirement, owner);
     }
     private static HttpRequestMessage Request(Uri root, string path, string bearer)
     {
@@ -63,6 +67,7 @@ public sealed class AuthorizedDocumentSource(HttpClient http, IConfiguration con
         throw new AiFailure(status is 401 or 403 or 404 ? status : 503, "ai.document_access_failed", "Không lấy được giấy tờ theo quyền của người đăng nhập.");
     }
     private sealed record DocumentLink(Guid Id, Guid ApplicationId, Guid? ChecklistId);
-    private sealed record WorkflowDocument(Guid Id, ChecklistItem[]? Checklists);
-    private sealed record ChecklistItem(Guid Id, string Title);
+    private sealed record WorkflowDocument(Guid Id, ChecklistItem[]? Checklists, string? Status = null);
+    private sealed record ChecklistItem(Guid Id, string Title, string? DocumentCopyType = null, int Quantity = 1,
+        string? QuantityText = null, string? ConditionNote = null, string? ItemNote = null);
 }
