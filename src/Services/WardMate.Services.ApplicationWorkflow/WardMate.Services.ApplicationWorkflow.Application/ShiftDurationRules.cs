@@ -9,8 +9,19 @@ public static class ShiftDurationRules
     public static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
     public static readonly TimeSpan MinimumDailyDuration = TimeSpan.FromHours(8);
     public static readonly TimeSpan MaximumWeeklyDuration = TimeSpan.FromHours(48);
+    public const int MaxDailyShifts = 2;
 
     public sealed record Interval(Guid ShiftId, Guid OfficerId, DateTime StartsAtUtc, DateTime EndsAtUtc);
+
+    public static (DateOnly Day, int Count)? CheckDailyMaxShifts(IEnumerable<Interval> dayShifts)
+    {
+        foreach (var group in dayShifts.GroupBy(x => LocalDay(x.StartsAtUtc)).OrderBy(g => g.Key))
+        {
+            var count = group.Count();
+            if (count > MaxDailyShifts) return (group.Key, count);
+        }
+        return null;
+    }
 
     public static DateOnly LocalDay(DateTime utcTime)
     {

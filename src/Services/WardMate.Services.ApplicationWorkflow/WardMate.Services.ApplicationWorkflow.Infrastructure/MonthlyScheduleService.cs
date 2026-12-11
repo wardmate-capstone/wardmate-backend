@@ -58,6 +58,8 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
             if(edit.ExpectedVersion!=(w?.Version??0)) return Conflict();
             if(edit.Entries==null || edit.Entries.Length>200 || edit.Entries.Any(x=>x==null || x.OfficerId==Guid.Empty || !Enum.IsDefined(x.Day) || x.Start==x.End))
                 return Fail(400,"invalid_week","Mẫu tuần không hợp lệ hoặc quá 200 dòng.");
+            if(edit.Entries.GroupBy(x=>(x.OfficerId,x.Day)).Any(g=>g.Count()>ShiftDurationRules.MaxDailyShifts))
+                return Fail(400,"daily_shift_limit_exceeded",$"Mỗi cán bộ chỉ được xếp tối đa {ShiftDurationRules.MaxDailyShifts} ca làm mỗi ngày.");
             if(w==null){w=new WeekPattern {WardCode=a.WardCode!};db.WeekPatterns.Add(w);}
             w.Version++; w.EntriesJson=JsonSerializer.Serialize(edit.Entries); await db.SaveChangesAsync(ct);
         }
@@ -154,8 +156,12 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
         {
             // Giữ nguyên các ngày không bị sửa (ví dụ ca quá khứ hoặc ngày đã có ca nghỉ được duyệt)
             if (SameDaySlots(group, currentByOfficerDay[group.Key])) continue;
-            var failure = ShiftDurationRules.CheckDailyMinimum(
-                group.Select(s => new ShiftDurationRules.Interval(s.ShiftId, s.OfficerId, s.StartsAt.UtcDateTime, s.EndsAt.UtcDateTime)));
+            var dayIntervals = group
+                .Select(s => new ShiftDurationRules.Interval(s.ShiftId, s.OfficerId, s.StartsAt.UtcDateTime, s.EndsAt.UtcDateTime))
+                .ToArray();
+            if (ShiftDurationRules.CheckDailyMaxShifts(dayIntervals) is { } limitDay)
+                errors.Add($"DAILY_SHIFT_LIMIT_EXCEEDED:{group.Key.OfficerId}:{limitDay.Day:yyyy-MM-dd}");
+            var failure = ShiftDurationRules.CheckDailyMinimum(dayIntervals);
             if (failure is { } day) errors.Add($"DAILY_HOURS_INSUFFICIENT:{group.Key.OfficerId}:{day.Day:yyyy-MM-dd}");
         }
 
@@ -280,6 +286,8 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
             await db.ShiftChanges.AnyAsync(x=>x.ShiftId==shift.Id && x.Status=="PENDING",ct) ||
             await db.Leaves.AnyAsync(x=>x.WardCode==a.WardCode && x.OfficerId==a.Id && (x.Status=="PENDING" || x.Status=="APPROVED") &&
                 x.StartsAtUtc<shift.EndsAtUtc && x.EndsAtUtc>shift.StartsAtUtc,ct)) return Conflict();
+        var quotaError=await LeaveQuotaService.ValidateAgainstQuotaAsync(db,a.WardCode!,a.Id,shift.StartsAtUtc,shift.EndsAtUtc,includePending:true,ct:ct);
+        if(quotaError is not null) return Fail(400,quotaError.Code,quotaError.Message);
         var row=new ShiftChangeRequest {ShiftId=shift.Id,OfficerId=a.Id,WardCode=a.WardCode!,OriginalVersion=shift.Version,OriginalStart=shift.StartsAtUtc,
             OriginalEnd=shift.EndsAtUtc,ProposedStart=shift.StartsAtUtc,ProposedEnd=shift.EndsAtUtc,Reason=input.Reason.Trim(),CreatedAtUtc=Now};
         db.ShiftChanges.Add(row);
@@ -306,6 +314,8 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
             if(!officers.Any(o=>o.Id==s.OfficerId && Eligible(o,a.WardCode!))) return Fail(422,"officer_ineligible","Cán bộ không đủ điều kiện.");
             if(await db.Leaves.AnyAsync(x=>x.WardCode==a.WardCode && x.OfficerId==s.OfficerId && (x.Status=="PENDING" || x.Status=="APPROVED") &&
                 x.StartsAtUtc<s.EndsAtUtc && x.EndsAtUtc>s.StartsAtUtc,ct)) return Conflict();
+            var quotaError=await LeaveQuotaService.ValidateAgainstQuotaAsync(db,a.WardCode!,s.OfficerId,s.StartsAtUtc,s.EndsAtUtc,includePending:false,excludeShiftChangeId:change.Id,ct:ct);
+            if(quotaError is not null) return Fail(409,quotaError.Code,quotaError.Message);
             var decisionReason=input.Reason.Trim();
             var cancelText=$"Nghỉ theo ca đã duyệt: {decisionReason}";
             s.CancelledBy=a.Id;s.CancelledAtUtc=Now;s.CancellationReason=cancelText.Length<=2000?cancelText:cancelText[..2000];s.Version++;

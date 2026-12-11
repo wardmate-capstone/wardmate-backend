@@ -807,6 +807,93 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("WardMate.Services.ApplicationWorkflow.Domain.HolidayLoginNotice", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateOnly>("NoticeDate")
+                        .HasColumnType("date")
+                        .HasColumnName("notice_date");
+
+                    b.Property<DateTime>("NotifiedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("notified_at_utc");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_holiday_login_notices");
+
+                    b.HasIndex("UserId", "NoticeDate")
+                        .IsUnique()
+                        .HasDatabaseName("ux_holiday_login_notices_user_date");
+
+                    b.ToTable("holiday_login_notices", (string)null);
+                });
+
+            modelBuilder.Entity("WardMate.Services.ApplicationWorkflow.Domain.LeaveAllowancePolicy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<double>("MaxMonthlyDays")
+                        .HasColumnType("double precision")
+                        .HasColumnName("max_monthly_days");
+
+                    b.Property<double>("MaxYearlyDays")
+                        .HasColumnType("double precision")
+                        .HasColumnName("max_yearly_days");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<Guid>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<string>("UpdatedByName")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("updated_by_name");
+
+                    b.Property<string>("WardCode")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("ward_code");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("integer")
+                        .HasColumnName("year");
+
+                    b.HasKey("Id")
+                        .HasName("pk_leave_allowance_policies");
+
+                    b.HasIndex("Year")
+                        .IsUnique()
+                        .HasDatabaseName("ux_leave_allowance_global_year")
+                        .HasFilter("ward_code IS NULL");
+
+                    b.HasIndex("Year", "WardCode")
+                        .IsUnique()
+                        .HasDatabaseName("ux_leave_allowance_ward_year")
+                        .HasFilter("ward_code IS NOT NULL");
+
+                    b.ToTable("leave_allowance_policies", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_leave_allowance_bounds", "max_monthly_days >= 0 AND max_monthly_days <= 31 AND max_yearly_days >= max_monthly_days AND max_yearly_days <= 366");
+
+                            t.HasCheckConstraint("ck_leave_allowance_year", "year BETWEEN 2000 AND 2100");
+                        });
+                });
+
             modelBuilder.Entity("WardMate.Services.ApplicationWorkflow.Domain.LeaveDocumentRevision", b =>
                 {
                     b.Property<Guid>("Id")

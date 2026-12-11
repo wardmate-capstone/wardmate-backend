@@ -7,6 +7,8 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure;
 public sealed class WorkflowDbContext(DbContextOptions<WorkflowDbContext> options) : DbContext(options)
 {
     public DbSet<CalendarClosure> CalendarClosures => Set<CalendarClosure>();
+    public DbSet<HolidayLoginNotice> HolidayLoginNotices => Set<HolidayLoginNotice>();
+    public DbSet<LeaveAllowancePolicy> LeaveAllowancePolicies => Set<LeaveAllowancePolicy>();
     public DbSet<WorkflowOutbox> Outbox => Set<WorkflowOutbox>();
     // Staffing tables (local feature)
     public DbSet<OfficerShift> Shifts => Set<OfficerShift>();
@@ -255,6 +257,23 @@ public sealed class WorkflowDbContext(DbContextOptions<WorkflowDbContext> option
         consultation.Property(x => x.ClosedByName).HasMaxLength(255);
         consultation.HasOne<ApplicationRecord>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Restrict);
         consultation.HasIndex(x => new { x.ApplicationId, x.SpecialistId });
+
+        var allowance = b.Entity<LeaveAllowancePolicy>();
+        allowance.ToTable("leave_allowance_policies", t =>
+        {
+            t.HasCheckConstraint("ck_leave_allowance_year", "year BETWEEN 2000 AND 2100");
+            t.HasCheckConstraint("ck_leave_allowance_bounds", "max_monthly_days >= 0 AND max_monthly_days <= 31 AND max_yearly_days >= max_monthly_days AND max_yearly_days <= 366");
+        });
+        allowance.HasKey(x => x.Id);
+        allowance.Property(x => x.WardCode).HasMaxLength(50);
+        allowance.Property(x => x.UpdatedByName).HasMaxLength(255);
+        allowance.HasIndex(x => x.Year).HasDatabaseName("ux_leave_allowance_global_year").IsUnique().HasFilter("ward_code IS NULL");
+        allowance.HasIndex(x => new { x.Year, x.WardCode }).HasDatabaseName("ux_leave_allowance_ward_year").IsUnique().HasFilter("ward_code IS NOT NULL");
+
+        var notice = b.Entity<HolidayLoginNotice>();
+        notice.ToTable("holiday_login_notices");
+        notice.HasKey(x => x.Id);
+        notice.HasIndex(x => new { x.UserId, x.NoticeDate }).HasDatabaseName("ux_holiday_login_notices_user_date").IsUnique();
     }
 }
 public sealed class WorkflowDbContextFactory : IDesignTimeDbContextFactory<WorkflowDbContext>

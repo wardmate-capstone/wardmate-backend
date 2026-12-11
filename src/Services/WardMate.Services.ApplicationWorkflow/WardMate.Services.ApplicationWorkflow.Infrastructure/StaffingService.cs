@@ -105,6 +105,9 @@ public sealed class StaffingService(WorkflowDbContext db, IDispatchDirectory dir
             await db.Leaves.AnyAsync(x => x.WardCode == a.WardCode && x.OfficerId == target.Id && x.Status == "APPROVED" && x.StartsAtUtc < end && x.EndsAtUtc > start, ct))
             return Fail<OfficerShift>(409, "overlap", "Ca làm trùng lịch hoặc nghỉ đã duyệt.");
         var projected = existingShifts.Append(new ShiftDurationRules.Interval(Guid.Empty, target.Id, start, end)).ToArray();
+        var shiftLimitFailure = ShiftDurationRules.CheckDailyMaxShifts(projected.Where(x => ShiftDurationRules.LocalDay(x.StartsAtUtc) == targetDay));
+        if (shiftLimitFailure is { } limitDay)
+            return Fail<OfficerShift>(400, "daily_shift_limit_exceeded", $"Ngày {limitDay.Day:dd/MM/yyyy} cán bộ chỉ được xếp tối đa {ShiftDurationRules.MaxDailyShifts} ca làm việc.");
         var dailyFailure = ShiftDurationRules.CheckDailyMinimum(projected.Where(x => ShiftDurationRules.LocalDay(x.StartsAtUtc) == targetDay));
         if (dailyFailure is { } day)
             return Fail<OfficerShift>(400, "daily_hours_insufficient", $"Tổng thời lượng ca làm trong ngày {day.Day:dd/MM/yyyy} phải đạt ít nhất 8 giờ.");
@@ -176,8 +179,23 @@ public sealed class StaffingService(WorkflowDbContext db, IDispatchDirectory dir
         if (a.IsManager && officerId.HasValue && !names.ContainsKey(officerId.Value) && leaves.Length == 0)
             return Fail<LeaveStatisticsView>(404, "not_found", "Không tìm thấy cán bộ trong phường.");
 
+        var approvedLeaveIds = leaves.Where(x => x.Status == "APPROVED").Select(x => x.Id).ToHashSet();
+        var approvedLeaveShiftIds = approvedLeaveIds.Count == 0
+            ? new HashSet<Guid>()
+            : (await db.ShiftChanges.AsNoTracking()
+                .Where(x => x.WardCode == a.WardCode && x.Status == "APPROVED" && x.LeaveId != null && approvedLeaveIds.Contains(x.LeaveId.Value))
+                .Select(x => x.ShiftId)
+                .ToArrayAsync(ct)).ToHashSet();
+        var relevantShifts = await db.Shifts.AsNoTracking()
+            .Where(x => x.WardCode == a.WardCode
+                && (!targetOfficerId.HasValue || x.OfficerId == targetOfficerId.Value)
+                && (x.CancelledAtUtc == null || approvedLeaveShiftIds.Contains(x.Id))
+                && x.StartsAtUtc < periodEndUtc && x.EndsAtUtc > periodStartUtc)
+            .Select(x => new LeaveStatisticsCalculator.ShiftSlice(x.OfficerId, x.StartsAtUtc, x.EndsAtUtc))
+            .ToArrayAsync(ct);
+
         return WorkflowResult<LeaveStatisticsView>.Ok(
-            LeaveStatisticsCalculator.Compute(year, month, a.WardCode!, leaves, names, baseIds));
+            LeaveStatisticsCalculator.Compute(year, month, a.WardCode!, leaves, names, baseIds, relevantShifts));
     }
     public async Task<WorkflowResult<LeaveDetailView>> LeaveDetail(ReviewActor a, Guid id, CancellationToken ct)
     {
@@ -217,6 +235,9 @@ public sealed class StaffingService(WorkflowDbContext db, IDispatchDirectory dir
         var missingDay = await StaffingLocks.FindMissingScheduleDayAsync(db, a.Id, a.WardCode!, start, end, ct);
         if (missingDay is { } day)
             return Fail<OfficerLeave>(400, "no_scheduled_shift", $"Ngày {day:dd/MM/yyyy} bạn chưa có lịch làm việc trong khung giờ xin nghỉ; chỉ được xin nghỉ vào ngày đã có lịch làm.");
+        var quotaError = await LeaveQuotaService.ValidateAgainstQuotaAsync(db, a.WardCode!, a.Id, start, end, includePending: true, ct: ct);
+        if (quotaError is not null)
+            return Fail<OfficerLeave>(400, quotaError.Code, quotaError.Message);
         if (await db.Leaves.AnyAsync(x => x.OfficerId == a.Id && x.WardCode == a.WardCode && (x.Status == "PENDING" || x.Status == "APPROVED") && x.StartsAtUtc < end && x.EndsAtUtc > start, ct))
             return Fail<OfficerLeave>(409, "overlap", "Đã có yêu cầu nghỉ đang chờ hoặc đã duyệt trùng thời gian.");
         var item = new OfficerLeave { OfficerId = a.Id, WardCode = a.WardCode!, StartsAtUtc = start, EndsAtUtc = end, Reason = input.Reason.Trim(), CreatedAtUtc = clock.GetUtcNow().UtcDateTime };
@@ -235,6 +256,12 @@ public sealed class StaffingService(WorkflowDbContext db, IDispatchDirectory dir
         if (item.Version != input.ExpectedVersion || item.EndsAtUtc <= clock.GetUtcNow().UtcDateTime ||
             (item.Status != "PENDING" && !(a.IsManager && item.Status == "APPROVED" && input.Decision == "CANCELLED")))
             return Fail<OfficerLeave>(409, "version_or_status", "Yêu cầu đã thay đổi, hết hạn hoặc không cho phép quyết định này.");
+        if (input.Decision == "APPROVED")
+        {
+            var quotaError = await LeaveQuotaService.ValidateAgainstQuotaAsync(db, item.WardCode, item.OfficerId, item.StartsAtUtc, item.EndsAtUtc, includePending: false, excludeLeaveId: item.Id, ct: ct);
+            if (quotaError is not null)
+                return Fail<OfficerLeave>(409, quotaError.Code, quotaError.Message);
+        }
         db.LeaveDecisions.Add(new OfficerLeaveDecision { LeaveId = item.Id, ActorId = a.Id, Version = item.Version + 1, FromStatus = item.Status,
             ToStatus = input.Decision, Reason = input.Reason.Trim(), CreatedAtUtc = clock.GetUtcNow().UtcDateTime });
         item.Status = input.Decision; item.Version++; item.DecidedBy = a.Id; item.DecidedAtUtc = clock.GetUtcNow().UtcDateTime; item.DecisionReason = input.Reason.Trim();

@@ -16,7 +16,7 @@ public sealed record LeaveSummaryCounts(
     int PendingRequests,
     int RejectedRequests,
     int CancelledRequests,
-    int ApprovedDays,
+    double ApprovedDays,
     double ApprovedHours);
 public sealed record OfficerLeaveStatisticsItem(
     Guid OfficerId,
@@ -26,7 +26,7 @@ public sealed record OfficerLeaveStatisticsItem(
     int PendingRequests,
     int RejectedRequests,
     int CancelledRequests,
-    int ApprovedDays,
+    double ApprovedDays,
     double ApprovedHours);
 public sealed record MonthlyLeaveStatisticsItem(
     int Month,
@@ -35,7 +35,7 @@ public sealed record MonthlyLeaveStatisticsItem(
     int PendingRequests,
     int RejectedRequests,
     int CancelledRequests,
-    int ApprovedDays,
+    double ApprovedDays,
     double ApprovedHours);
 public sealed record LeaveStatisticsView(
     int Year,
