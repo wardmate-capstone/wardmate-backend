@@ -6441,3 +6441,17 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
   - `feat(aiocr): low temperature and optional review model for dossier review`
   - `test(aiocr): cover dossier guard and officer review`
   - `docs: document dossier review fix`
+
+## DEPLOY-1211b — AI-DOSSIER-FIX-1211 lên Azure (AIOCR) — 2026-12-11 (UTC+07)
+
+- **Git:** chủ dự án duyệt "Push và deploy". 7 commit (1 feat, 1 fix, 1 test, 4 docs). `kha` ngang `origin` nên không rebase. Build Release `-warnaserror -m:1` 0/0, `dotnet test` 393/393. Push `kha` `bca1117..9760509` (không force). `main`/`deploy` vẫn ở `bca1117`.
+- **Image (local, vì Cloud Shell không có Docker):**
+  - Clone `kha` @ `9760509` với `core.longpaths=true` tại `E:\wm-1211c`, `git status` sạch.
+  - Tag `dossierfix-20261211-01`, digest `sha256:aa2c251b35e1114ae2c0738f710f46417cf6e6c858ca936043f2dd4a97e29f55`.
+  - Lần chạy đầu lỗi vì Docker Desktop chưa bật; bật rồi build lại cùng bản clone.
+- **Trên Azure Cloud Shell (chủ dự án theo dõi được):**
+  - Ghi image cũ để rollback: `acrwardmate6ll4.azurecr.io/wardmate-aiocr@sha256:a3f5be4353e41098f796245134b022bb2d87fb9b05a0e61bd6b63a50036ba347` (`aicitizen-20261211-02`).
+  - `az containerapp update -g rg-wardmate -n wardmate-aiocr --image …@sha256:aa2c251b…` → `Succeeded`, `Running`, min 1.
+  - AIOCR `/health/ready` 200; Gateway `/health` 200; `POST /api/v1/ai-ocr/applications/{guid}/dossier-assist` không token → 401.
+- **Cấu hình:** không đặt gì. Dùng mặc định `Gemini:ReviewTemperature=0.2`; `Gemini:ReviewModel` rỗng nên dùng `Gemini:Model` = `gemini-3.5-flash-lite`. Không migration/SQL.
+- **Chưa kiểm:** chưa gọi có token, chưa gọi Gemini thật. FE nghiệm thu: chạy 5 lần trên hồ sơ HS-20261210-00000114. Thư mục tạm `E:\wm-1211`, `E:\wm-1211c` chưa xóa.
