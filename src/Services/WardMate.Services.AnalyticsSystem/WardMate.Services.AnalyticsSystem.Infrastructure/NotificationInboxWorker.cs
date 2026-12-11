@@ -45,6 +45,42 @@ public sealed class NotificationInboxWorker(IServiceScopeFactory scopes, IConfig
         "TRANSFER" => [e.AssignedOfficerId!.Value, e.PreviousOfficerId!.Value],
         _ => []
     };
+    public static bool StaffingRecipient(WorkflowEvent e, RecipientContact r)
+    {
+        if (e is not { Version: 3, Kind: "STAFFING", Staffing: { } staffing }) return false;
+        if (r.WardCode != e.WardCode) return false;
+        var singleTarget = e.Status == "HOLIDAY_TODAY" || !staffing.NotifyManagers;
+        return staffing.NotifyManagers
+            ? r.IsStaffingManager && (!singleTarget || r.UserId == staffing.OfficerId)
+            : r.UserId == staffing.OfficerId && r.IsStaffingOfficer;
+    }
+
+    public static Notification CreateStaffing(WorkflowEvent e, Guid recipientUserId) => new()
+    {
+        Id = Guid.NewGuid(),
+        SourceEventId = e.EventId,
+        RecipientUserId = recipientUserId,
+        RecipientWardCode = e.WardCode,
+        Type = "SYSTEM_ALERT",
+        Title = e.Status == "HOLIDAY_TODAY"
+            ? "Thông báo ngày nghỉ lễ hôm nay"
+            : e.Status.StartsWith("CONSULTATION_", StringComparison.Ordinal) ? "Tham vấn chuyên môn" : "Cập nhật lịch và nghỉ phép",
+        Content = e.Status switch
+        {
+            "HOLIDAY_TODAY" => "Hôm nay là ngày nghỉ lễ theo lịch hệ thống/phường. Hồ sơ và hạn tiền kiểm được tự động cộng bù ngày nghỉ.",
+            "CONSULTATION_REQUESTED" => "Có yêu cầu hỗ trợ mới trong danh sách tham vấn chờ điều phối.",
+            "CONSULTATION_DISPATCHED" => "Bạn có yêu cầu tham vấn mới cần trả lời.",
+            "CONSULTATION_ANSWERED" => "Đã có ý kiến chuyên môn. Mở danh sách tham vấn để xem.",
+            "CONSULTATION_CLOSED" => "Manager đã kết luận yêu cầu tham vấn.",
+            "LEAVE_SUBMITTED" => "Có đơn nghỉ mới cần xem xét.",
+            "LEAVE_DECIDED" => "Trạng thái đơn nghỉ đã thay đổi.",
+            "SHIFT_CHANGE_REQUESTED" => "Có đơn xin nghỉ theo ca cần xem xét.",
+            "SHIFT_CHANGE_DECIDED" => "Đơn xin nghỉ theo ca đã có kết quả.",
+            _ => "Lịch trực của bạn đã thay đổi."
+        },
+        CreatedAt = e.OccurredAt
+    };
+
     public static Notification Create(WorkflowEvent e, Guid recipient, bool officer, bool manager = false) => new()
     {
         Id = Guid.NewGuid(), SourceEventId = e.EventId, RecipientUserId = recipient, ApplicationId = e.ApplicationId,
@@ -113,24 +149,12 @@ public sealed class NotificationInboxWorker(IServiceScopeFactory scopes, IConfig
             if (!WorkflowNotificationConsumer.Valid(e)) throw new InvalidOperationException("Sự kiện không hợp lệ.");
             if(e is { Version:3, Kind:"STAFFING", Staffing:{} staffing })
             {
+                var singleTarget = e.Status == "HOLIDAY_TODAY" || !staffing.NotifyManagers;
                 var audience=await scope.ServiceProvider.GetRequiredService<IRecipientContacts>().Find(
-                    staffing.NotifyManagers?[]:[staffing.OfficerId], staffing.NotifyManagers?e.WardCode:null,ct,staffing.NotifyManagers);
-                foreach(var recipient in audience.DistinctBy(x=>x.UserId).Where(x=>x.WardCode==e.WardCode &&
-                    (staffing.NotifyManagers ? x.IsStaffingManager : x.UserId==staffing.OfficerId && x.IsStaffingOfficer)))
+                    singleTarget?[staffing.OfficerId]:[], singleTarget?null:e.WardCode,ct,staffing.NotifyManagers);
+                foreach(var recipient in audience.DistinctBy(x=>x.UserId).Where(x=>StaffingRecipient(e, x)))
                 {
-                    var notification=new Notification {Id=Guid.NewGuid(),SourceEventId=e.EventId,RecipientUserId=recipient.UserId,
-                        RecipientWardCode=e.WardCode,Type="SYSTEM_ALERT",Title=e.Status.StartsWith("CONSULTATION_", StringComparison.Ordinal) ? "Tham vấn chuyên môn" : "Cập nhật lịch và nghỉ phép",
-                        Content=e.Status switch {
-                            "CONSULTATION_REQUESTED"=>"Có yêu cầu hỗ trợ mới trong danh sách tham vấn chờ điều phối.",
-                            "CONSULTATION_DISPATCHED"=>"Bạn có yêu cầu tham vấn mới cần trả lời.",
-                            "CONSULTATION_ANSWERED"=>"Đã có ý kiến chuyên môn. Mở danh sách tham vấn để xem.",
-                            "CONSULTATION_CLOSED"=>"Manager đã kết luận yêu cầu tham vấn.",
-                            "LEAVE_SUBMITTED"=>"Có đơn nghỉ mới cần xem xét.",
-                            "LEAVE_DECIDED"=>"Trạng thái đơn nghỉ đã thay đổi.",
-                            "SHIFT_CHANGE_REQUESTED"=>"Có đơn xin nghỉ theo ca cần xem xét.",
-                            "SHIFT_CHANGE_DECIDED"=>"Đơn xin nghỉ theo ca đã có kết quả.",
-                            _=>"Lịch trực của bạn đã thay đổi."
-                        }, CreatedAt=e.OccurredAt};
+                    var notification=CreateStaffing(e, recipient.UserId);
                     db.Notifications.Add(notification);
                     db.Deliveries.Add(new() {NotificationId=notification.Id});
                 }
