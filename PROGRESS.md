@@ -6421,3 +6421,23 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
   - Không cần SQL/migration. Không đặt `Assistant__DailyCitizenAssistPerUser` / `Assistant__DailyFormLineAssistPerUser` (dùng mặc định 3/20 trong code).
 - **Chưa kiểm:** chưa gọi có token, chưa gọi Gemini thật cho 2 chức năng mới. Cache kết quả nằm trong bộ nhớ, mất khi replica khởi động lại. FE nghiệm thu theo `docs/fe-handoff-2026-12-11-ai-support.md`.
 - **Lưu ý build:** clone trên Windows phải dùng `git -c core.longpaths=true clone` vào thư mục ngắn, và kiểm `git status` sạch trước khi `docker build`. Thư mục tạm `E:\wm-1211` chưa xóa.
+
+## AI-DOSSIER-FIX-1211 — Sửa AI rà soát hồ sơ nhận nhầm tờ khai là Giấy chứng nhận — 2026-12-11 (UTC+07)
+
+- **Yêu cầu:** FE Web 11/12, hồ sơ `HS-20261210-00000114`. `dossier-assist` kết luận `NO_ISSUES_FOUND` khi mục "Bản gốc Giấy chứng nhận" chứa bản Word Mẫu 09/ĐK; bấm lại ra kết luận ngược.
+- **Đã làm:**
+  - Prompt cán bộ mới (`OfficerInstruction`): kiểm loại giấy tờ từng tệp, chỉ trích từ tờ khai, không đối chiếu tờ khai với tờ khai, mục có tệp không ghi "thiếu". Prompt người dân thêm quy tắc đối chiếu giấy tờ đúng loại.
+  - Cán bộ nhận yêu cầu bản chính/bản sao (`DossierParts(bundle, true)`); mỗi mục ghi "tờ khai theo mẫu" hoặc "giấy tờ" (đọc `formTemplateId`/`forms[]`).
+  - Kiểm tra cứng `DossierGuard` (AI-DOSSIER-GUARD-01) cho cả cán bộ và người dân (người dân chạy trước khi lưu cache).
+  - `temperature` 0.2 cho rà soát/verify, khóa tùy chọn `Gemini:ReviewModel` (AI-REVIEW-STABLE-01); trường `model` trả đúng model đã dùng.
+- **API:** không đổi route/hợp đồng JSON; chỉ đổi nội dung kết quả.
+- **File mới:** `src/Services/WardMate.Services.AIOCR/WardMate.Services.AIOCR.Application/DossierGuard.cs`, `tests/WardMate.UnitTests/Aiocr/DossierGuardTests.cs`.
+- **File sửa:** AIOCR `Application/DossierAssistContracts.cs` (`IsFormItem`), `Application/CitizenAssistContracts.cs` (`Guard` trong `Build`), `Infrastructure/DossierSource.cs`, `Infrastructure/GeminiAssistant.cs`, `API/Controllers/AssistantController.cs`; `docs/api-guide.md`, `docs/system-constraints.md`, `docs/CLAUDE_HANDOFF.md`.
+- **Kiểm tra local:** build Release `-warnaserror` 0 lỗi, 0 cảnh báo; `dotnet test` 393/393 (thêm 9 ca `DossierGuardTests`: phát hiện bản sao theo số hiệu mẫu và theo nhãn, không báo nhầm ảnh/giấy thật/mục tờ khai, cán bộ ra `NEEDS_ATTENTION` + bỏ đối chiếu/trích từ bản sao + đổi "thiếu" thành "sai loại", hồ sơ sạch giữ nguyên, người dân có điểm ở đúng mục, parse + hạ kết luận, nhãn mục/yêu cầu trong dữ liệu gửi AI, temperature/model theo thao tác). Không gọi Gemini thật; tiêu chí "5 lần liên tiếp" của FE chỉ kiểm được sau deploy.
+- **Triển khai:** chỉ AIOCR, không migration. Tùy chọn `Gemini__ReviewTemperature`, `Gemini__ReviewModel` (đổi model cần chủ dự án duyệt). Kết quả `citizen-assist` cũ trong cache mất khi container khởi động lại.
+- **Commit gợi ý:**
+  - `feat(aiocr): add dossier guard for form copies in document items`
+  - `fix(aiocr): check document type and form source in dossier review prompt`
+  - `feat(aiocr): low temperature and optional review model for dossier review`
+  - `test(aiocr): cover dossier guard and officer review`
+  - `docs: document dossier review fix`
