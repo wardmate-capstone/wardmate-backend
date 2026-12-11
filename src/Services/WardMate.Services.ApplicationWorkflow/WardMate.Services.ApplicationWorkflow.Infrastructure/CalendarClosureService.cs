@@ -63,6 +63,46 @@ public sealed class CalendarClosureService(WorkflowDbContext db, IWorkflowDirect
             active.Count(x => x.WardCode is not null),
             items));
     }
+    public async Task<WorkflowResult<TodayHolidayNotice>> GetToday(CalendarActor a, bool notifyInApp, CancellationToken ct)
+    {
+        if (!a.CanReadWard || !Ward(a))
+            return Fail<TodayHolidayNotice>(403, "forbidden", "Chỉ Manager và cán bộ một cửa thuộc phường được kiểm tra thông báo ngày nghỉ hôm nay.");
+
+        var now = clock.GetUtcNow().UtcDateTime;
+        var today = DateOnly.FromDateTime(now.AddHours(7));
+        var closures = await db.CalendarClosures.AsNoTracking()
+            .Where(x => x.ClosureDate == today && x.CancelledAtUtc == null && (x.WardCode == null || x.WardCode == a.WardCode))
+            .OrderBy(x => x.WardCode == null ? 0 : 1)
+            .ThenBy(x => x.Id)
+            .ToArrayAsync(ct);
+
+        if (closures.Length == 0)
+            return WorkflowResult<TodayHolidayNotice>.Ok(new(today, false, false, null, []));
+
+        var message = $"Hôm nay ({today:dd/MM/yyyy}) là ngày nghỉ lễ: {string.Join("; ", closures.Select(x => x.Reason))}.";
+        var queued = false;
+        if (notifyInApp)
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await StaffingLocks.Ward(db, a.WardCode!, ct);
+            var alreadyNotified = await db.HolidayLoginNotices.AnyAsync(x => x.UserId == a.Id && x.NoticeDate == today, ct);
+            if (!alreadyNotified)
+            {
+                db.HolidayLoginNotices.Add(new HolidayLoginNotice
+                {
+                    UserId = a.Id,
+                    NoticeDate = today,
+                    NotifiedAtUtc = now
+                });
+                WorkflowOutboxCapture.Staffing(db, a.WardCode!, closures[0].Id, a.Id, "HOLIDAY_TODAY", a.CanManageWard, now);
+                await db.SaveChangesAsync(ct);
+                queued = true;
+            }
+            await tx.CommitAsync(ct);
+        }
+
+        return WorkflowResult<TodayHolidayNotice>.Ok(new(today, true, queued, message, closures.Select(ClosureDto.From).ToArray()));
+    }
     public async Task<WorkflowResult<NationalYearPreview>> PreviewNationalYear(CalendarActor a, int year, bool includeSubstituteDays, bool nationalDayAdjacentBefore, CancellationToken ct)
     {
         if (!a.CanManageNational) return Fail<NationalYearPreview>(403, "forbidden", "Chỉ IT Admin được xem trước lịch nghỉ lễ cấp quốc gia.");

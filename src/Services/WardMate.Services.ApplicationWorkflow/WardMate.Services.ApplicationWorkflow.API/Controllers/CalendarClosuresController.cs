@@ -17,6 +17,12 @@ public sealed class CalendarClosuresController(ICalendarClosureService service) 
     [HttpGet("yearly"), Authorize(Policy="workflow.calendar.yearly.read")]
     public async Task<IActionResult> Yearly([FromQuery] int year, [FromQuery] string? wardCode = null, [FromQuery] bool includeCancelled = false, CancellationToken ct = default) =>
         Respond(await service.ListByYear(CalendarUser, year, wardCode, includeCancelled, ct));
+    [HttpGet("today"), Authorize(Policy="workflow.staffing.read")]
+    public async Task<IActionResult> Today([FromQuery] bool notifyInApp = true, CancellationToken ct = default)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return Respond(await service.GetToday(CalendarUser, notifyInApp, ct));
+    }
     [HttpGet("national/yearly/preview"), Authorize(Policy="workflow.calendar.manage")]
     public async Task<IActionResult> PreviewNationalYear([FromQuery] int year, [FromQuery] bool includeSubstituteDays = true, [FromQuery] bool nationalDayAdjacentBefore = false, CancellationToken ct = default) =>
         Respond(await service.PreviewNationalYear(CalendarUser, year, includeSubstituteDays, nationalDayAdjacentBefore, ct));

@@ -46,10 +46,17 @@ public sealed record NationalYearSyncResult(
     int SkippedPastCount,
     int RescheduledApplications,
     ClosureDto[] AddedClosures);
+public sealed record TodayHolidayNotice(
+    DateOnly Date,
+    bool IsHoliday,
+    bool NotificationQueued,
+    string? Message,
+    ClosureDto[] Closures);
 public interface ICalendarClosureService
 {
     Task<WorkflowResult<ClosureDto[]>> List(CalendarActor actor, DateOnly from, DateOnly to, CancellationToken ct);
     Task<WorkflowResult<YearlyClosureView>> ListByYear(CalendarActor actor, int year, string? wardCode, bool includeCancelled, CancellationToken ct);
+    Task<WorkflowResult<TodayHolidayNotice>> GetToday(CalendarActor actor, bool notifyInApp, CancellationToken ct);
     Task<WorkflowResult<NationalYearPreview>> PreviewNationalYear(CalendarActor actor, int year, bool includeSubstituteDays, bool nationalDayAdjacentBefore, CancellationToken ct);
     Task<WorkflowResult<NationalYearSyncResult>> SyncNationalYear(CalendarActor actor, NationalYearSyncInput input, CancellationToken ct);
     Task<WorkflowResult<ClosureChange>> Create(CalendarActor actor, ClosureInput input, bool national, CancellationToken ct);
