@@ -3,6 +3,26 @@
 
 # WardMate — Nhật ký phát triển
 
+## DEPLOY-AZURE-1211 — Deploy AnalyticsSystem & ApplicationWorkflow (LEAVE-QUOTA-AND-HOLIDAY-NOTICE-1211) lên Azure | 2026-12-11 23:25 (Asia/Saigon)
+
+- **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `616ba07`, đã rebase sạch lên AIOCR `f8da62d`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, rollout theo thứ tự `AnalyticsSystem` → `ApplicationWorkflow` (sau khi chủ dự án đã chạy `docs/sql/workflow-leave-quotas-and-holiday-notices.sql` trên Supabase `wardmate-db`).
+- **Chi tiết 2 service đã deploy:**
+  1. `wardmate-analytics-system`
+     - Tag mới: `analytics-20261211-01`
+     - Digest: `sha256:2f300f9c6cf5c4b353ced66229f8dc48ddce403af7f37279e9c60f1e9f2f32b5`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-analytics-system@sha256:0d274e9d2f597d2b7467dcf018f210b575ca59a961705ada35172faabbee543b`
+     - Trạng thái: `Succeeded`, Revision `wardmate-analytics-system--latest` (`Active: True`, `Healthy`, `Running`)
+     - `/api/analytics-system/health/ready` → **HTTP 200** (`notifications-database: Healthy`, `analytics-database: Healthy`, `rabbitmq: Healthy (connected)`)
+  2. `wardmate-application-workflow`
+     - Tag mới: `workflow-20261211-01`
+     - Digest: `sha256:bf36b7fa3732111bf20d27b6d1b07ff341492bad25cdd373d66bc4910f11d98c`
+     - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-application-workflow@sha256:2c1eb3d7cd396b448b9ec65f542df85d3627e4703cb4f3dbdccc899e8de76fd5`
+     - Cấu hình môi trường: Đã đặt lại `Staffing__SkipShiftCheck = false` (tắt test mode lịch).
+     - Trạng thái: `Succeeded`, Revision `wardmate-application-workflow--latest` (`Active: True`, `Healthy`, `Running`)
+     - `/api/application-workflow/health/ready` → **HTTP 200** (`database: Healthy (reachable)`, `rabbitmq: Healthy (connected)`)
+     - Routing Gateway `/api/v1/staffing/closures/today` & `/api/v1/staffing/leave-quotas/my` → `401` (khớp gateway/auth).
+- **Bàn giao FE:** Đã tạo [docs/fe-handoff-2026-12-11-holiday-quota.md](docs/fe-handoff-2026-12-11-holiday-quota.md).
+
 ## LEAVE-QUOTA-AND-HOLIDAY-NOTICE-1211 — Thông báo ngày nghỉ khi đăng nhập, Hạn mức ngày nghỉ 2 cấp & Quy tắc 0.5/1 ngày | 2026-12-11 22:56 (Asia/Saigon)
 
 - **Phạm vi thực hiện:**
