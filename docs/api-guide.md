@@ -5424,3 +5424,20 @@ Nguyên tắc chung: AI **chỉ hỗ trợ**. Kết quả không phải kết qu
 - Báo cáo `GET /api/v1/ai/knowledge/usage` thêm `dailyFormLineAssistPerUser`; log thao tác `FORM_LINE_ASSIST`.
 
 **Triển khai:** chỉ deploy AIOCR; không migration, không sửa gateway. Cấu hình tùy chọn `Assistant__DailyFormLineAssistPerUser` (mặc định 20).
+
+## Sửa AI rà soát hồ sơ trả lời sai loại giấy tờ — 11/12/2026 (AI-DOSSIER-GUARD-01, AI-REVIEW-STABLE-01)
+
+Áp dụng cho `POST /api/v1/ai-ocr/applications/{id}/dossier-assist` (cán bộ) và `POST /api/v1/ai-ocr/applications/{id}/citizen-assist` (người dân). **Không đổi hợp đồng JSON**; chỉ đổi nội dung kết quả.
+
+- **Trước đây:** tệp Word là tờ khai đã điền, tải vào mục "Bản gốc Giấy chứng nhận", bị AI coi là Giấy chứng nhận. AI lấy họ tên trong đó để đối chiếu với tờ khai rồi kết luận `NO_ISSUES_FOUND`, hoặc nói mục đó "thiếu" dù đã có tệp. Bấm lại có thể ra kết luận ngược lại.
+- **Bây giờ:**
+  - AI được báo mục nào là **tờ khai theo mẫu**, mục nào là **giấy tờ cần ảnh/bản scan**, và yêu cầu bản chính/bản sao của từng mục (cán bộ trước đây không nhận yêu cầu này).
+  - Prompt cán bộ: kiểm loại giấy tờ của từng tệp so với mục; chỉ trích `extractedFields` từ tờ khai; trường tờ khai bỏ trống ghi vào `issues`; chỉ đối chiếu với giấy tờ đúng loại, không đối chiếu tờ khai với tờ khai.
+  - **Kiểm tra cứng của BE** (không phụ thuộc AI): tệp DOCX gắn vào mục giấy tờ mà nội dung giống tờ khai của hồ sơ (cùng "Mẫu số …" hoặc ≥ 80% nhãn dòng trùng) thì:
+    - cán bộ: thêm `issues` "Tệp "…" ở mục "…" có nội dung giống tờ khai "…", cần kiểm tra lại loại giấy tờ."; bỏ mọi `crossChecks`/`extractedFields` lấy nguồn từ tệp đó; kết luận luôn `NEEDS_ATTENTION`;
+    - người dân: thêm điểm `SHOULD_REVIEW` vào đúng `items[]` của mục đó; bỏ `crossChecks` lấy từ tệp đó; không bao giờ `NO_POINTS_FOUND`.
+  - AI ghi một mục là "thiếu" trong khi mục đó đã có tệp được phân tích → BE chuyển thành "đã có tệp nhưng AI không thấy đúng loại giấy tờ yêu cầu" (cán bộ: `issues`; người dân: điểm của mục).
+  - Rà soát hồ sơ (cán bộ, người dân) và `documents/verify` gửi `temperature` thấp (mặc định 0.2) để kết quả ổn định hơn; chat và form-line giữ mặc định. Có thể dùng model riêng qua `Gemini:ReviewModel` (rỗng = dùng `Gemini:Model`); trường `model` trong kết quả là model thực dùng.
+- **Lưu ý FE:** kết quả `citizen-assist` đã lưu cache trước khi deploy còn tối đa 24 giờ (mất khi AIOCR khởi động lại, deploy là khởi động lại). AI vẫn có thể sai với ảnh chụp sai loại giấy tờ; BE chỉ chặn cứng trường hợp DOCX trùng tờ khai.
+
+**Triển khai:** chỉ AIOCR; không migration, không sửa gateway. Cấu hình tùy chọn: `Gemini__ReviewTemperature` (mặc định 0.2, âm = không gửi), `Gemini__ReviewModel` (mặc định rỗng; đổi model phải được chủ dự án cho phép).
