@@ -6405,3 +6405,19 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
   - `feat(aiocr): add form-lines/assist endpoint with own quota and cache`
   - `test(aiocr): cover form line assist`
   - `docs: document AI form line assist`
+
+## DEPLOY-1211 — AI-CITIZEN-1211 (Giai đoạn A + B) lên Azure (AIOCR) — 2026-12-11 (UTC+07)
+
+- **Git:** chủ dự án duyệt "Push và deploy". Commit 15 commit theo nhóm (6 feat, 2 test, 7 docs), rebase lên 16 commit mới của `origin/kha`; `docs/system-constraints.md` xung đột do hai mục mới cùng chèn cuối file, đã giữ cả hai. Build Release `-warnaserror -m:1` 0/0, `dotnet test` 384/384 sau gộp. Push `kha` `27d848a..ef563d3` (không force). `main`/`deploy` giữ nguyên ở `cb7fed5`.
+- **Image:** build từ bản clone sạch `kha` @ `ef563d3`.
+  - Lần 1 (`aicitizen-20261211-01`, digest `sha256:2bdd85a8…`): clone thiếu file vì đường dẫn Windows quá dài. Image đã deploy và health 200, nhưng không chắc đủ mã nguồn, nên đã thay ngay.
+  - Lần 2 (`aicitizen-20261211-02`, digest `sha256:a3f5be43…`): clone tại `E:\wm-1211` với `core.longpaths=true`, `git status` sạch. Đây là image đang chạy.
+- **Rollback:** `acrwardmate6ll4.azurecr.io/wardmate-aiocr@sha256:7a51c73e27cde5a1fa308dad7c1940442b87e118ba224c78ce0923d276a72788` (image trước đợt này; model `gemini-3.5-flash-lite` đặt bằng env nên không đổi).
+- **Kiểm:**
+  - AIOCR `/health/ready` 200, Gateway `/health` 200.
+  - Gọi không token qua Gateway, cả hai trả 401 (route sống):
+    - `POST /api/v1/ai-ocr/applications/{guid}/citizen-assist`
+    - `POST /api/v1/ai-ocr/form-lines/assist`
+  - Không cần SQL/migration. Không đặt `Assistant__DailyCitizenAssistPerUser` / `Assistant__DailyFormLineAssistPerUser` (dùng mặc định 3/20 trong code).
+- **Chưa kiểm:** chưa gọi có token, chưa gọi Gemini thật cho 2 chức năng mới. Cache kết quả nằm trong bộ nhớ, mất khi replica khởi động lại. FE nghiệm thu theo `docs/fe-handoff-2026-12-11-ai-support.md`.
+- **Lưu ý build:** clone trên Windows phải dùng `git -c core.longpaths=true clone` vào thư mục ngắn, và kiểm `git status` sạch trước khi `docker build`. Thư mục tạm `E:\wm-1211` chưa xóa.
