@@ -6229,3 +6229,179 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Lý do:** sau DEPLOY-1202b chatbot lỗi `ai.provider_unavailable`/`ai.timeout`. Gọi thẳng Gemini bằng key của AIOCR (không in key): `gemini-3.1-flash-lite` → 503 UNAVAILABLE "high demand"; `gemini-2.5-flash-lite`/`gemini-2.5-flash` → 404 (không còn cho người dùng mới, Google khuyên `gemini-3.5-flash-lite`); `gemini-3.5-flash-lite` → 200.
 - **Thay đổi (chủ dự án duyệt "Đổi sang 3.5"):** `az containerapp update -n wardmate-aiocr --set-env-vars Gemini__Model=gemini-3.5-flash-lite`. Không đổi image (`aitimeout-20261202-01`), các biến Knowledge/Assistant/Extraction giữ nguyên. Hoàn tác: đặt lại `Gemini__Model=gemini-3.1-flash-lite`.
 - **Kiểm:** health 200; chatbot qua Gateway 2 câu → 200 trong 4–5s; `ai_request_logs` ghi `CHAT_RAG SUCCESS` model `gemini-3.5-flash-lite`. Kho kiến thức hiện chưa có thủ tục CCCD (sau RESET-DATA-1128) nên câu CCCD trả "chưa có thông tin". Model mới áp dụng cho cả bóc tách PDF/CCCD/tiền kiểm — chưa thử; chưa kiểm hạn mức miễn phí của model 3.5.
+
+## DIAGRAMS-AUDIT-1206 — Rà toàn bộ diagram trên Drive và viết bản giải thích — 2026-12-06 (UTC+07)
+
+- **Phạm vi:** 6 file draw.io trong thư mục "Diagram" trên Drive (73 trang). Không dùng bản trong `docs/diagrams/` vì đã cũ (dừng 04/11). Tải bằng Drive connector, chỉ đọc; **không sửa file nào trên Drive**.
+- **Cách kiểm:** trích khối/đường nối/nhãn từng trang; đối chiếu route controller, handler, `DbSet` (7 DbContext), `.csproj`, tên lớp (mọi tên lớp ở 13 Class Diagram đều có trong code); tìm đường nối đứt và khối đè nhau theo toạ độ. Chưa xem từng trang bằng mắt; FE (Screen Flow, Package Web/Mobile) chỉ đối chiếu được với API.
+- **Phát hiện chính (chưa sửa, chờ chủ dự án):**
+  - ERD: Physical thiếu 22 bảng, Logical thiếu 28 entity (staffing, tham vấn, ngày đóng cửa, audit, cài đặt, sao lưu, health, push device, avatar, file version, AI log); một số cột mới chưa có.
+  - Package-Diagram trang "Backend Server" đảo nhãn khung DocumentForm/ProcedureCatalog; trang "Package Diagram" còn SMS/eSMS, thiếu Imaging/Auditing.
+  - Sequence 13 + Class 13 thiếu kênh PUSH (FCM), Class 13 có một đường nối bị tách; Sequence 04 thiếu `CaptureFiles` (DOC-FILEVER-01); Sequence 01 thiếu `iam.login_locked`; Sequence 09 chưa ghi QR tạo từ DOCUMENTS_READY (DOC-QR-05); Sequence 11 thiếu hỏi tiếp/hỏi lại/đánh giá.
+  - Use Case: 2 đường nối đứt (Rebuild Analytics, View Work Schedule), 6 cặp đè nhau, thiếu use case quản trị hệ thống của IT Admin và điều phối tham vấn của Manager.
+  - Context chưa có luồng lịch/nghỉ/tham vấn/điều phối; Architecture thiếu FCM; một số ghi chú Activity/State về QR và gỡ cán bộ chưa khớp.
+- **File mới:** `docs/diagrams/giai-thich-diagram.md` — kết quả kiểm tra, 17 việc cần sửa theo ưu tiên, giải thích từng trang của 73 trang, phụ lục bảng thiếu trong ERD.
+- Chỉ tài liệu; không build, không đổi API/ràng buộc. Không chạy Git.
+- **Commit gợi ý:** `docs(diagrams): explain every diagram and list required fixes` (file mới); `docs: record diagrams audit in progress`.
+
+## DIAGRAMS-FIX-1207 — Sửa toàn bộ diagram trên Drive và làm bản Word giải thích kèm hình — 2026-12-07 (UTC+07)
+
+- **Yêu cầu chủ dự án:** "Sửa tất cả" các lỗi ở DIAGRAMS-AUDIT-1206, và "đưa một file Word giải thích từng diagram, có hình".
+- **Đã sửa trên Drive (6 file, cùng link):**
+  - `UseCaseDiagram+Context.drawio`:
+    - Use Case: nối Rebuild Analytics và View Work Schedule; thêm Administer System (View Audit Logs, Manage System Settings, Manage Backups, View Service Health), Dispatch / Close Consultation, Rate AI Answer, Unpublish Procedure; đổi tên thành "Assign / Transfer / Release Application"; Complete E-form «include».
+    - 1.2.1/1.2.2: nối lại mũi tên, xóa mũi tên trùng.
+    - Architecture và Context: thêm FCM; Context thêm luồng lịch/nghỉ/tham vấn/điều phối, ghi rõ Gemini, sửa nhãn AI ngược chiều.
+  - `Package-Diagram.drawio`: trang 1 bỏ SMS/eSMS, thêm Auditing/Imaging, cập nhật thư mục và nhãn «import» theo `.csproj`; trang 2 sửa nội dung bị đảo giữa DocumentForm và ProcedureCatalog.
+  - `WardMate_ERD_2.drawio`:
+    - Thêm 23 bảng Physical, 29 entity Logical và 15 khái niệm Conceptual, đặt ở vùng riêng có ô tham chiếu.
+    - Thêm cột mới cho 11 bảng; dời các bảng bị đè.
+    - Đổi tên Trang-4/5/6 thành Legend. Nguồn: DDL `dotnet ef dbcontext script` 7 DbContext (64 bảng).
+  - `wardmate-state-machines.drawio`: Application Record thêm release officer (Need Revision) và transfer (Submitted).
+  - `wardmate-activities.drawio`: IAM thêm khóa đăng nhập; Review Application sửa bước QR và thêm ghi chú gỡ cán bộ; Feedback sửa ghi chú QR.
+    - Bản Drive đã được sửa lúc 16:37 UTC 06/12, sau lần tải đầu. Đã tải lại và áp phần sửa lên bản mới, không ghi đè thay đổi đó.
+  - `wardmate-detailed-design.drawio`:
+    - 01: LoginThrottle, 429.
+    - 04: CaptureFiles.
+    - 09: EnsureQr.
+    - 11: hỏi tiếp, hỏi lại, đánh giá.
+    - 13: kênh PUSH, lifeline FCM, lớp PushDeliverySender/FcmPushSender/PushDevice.
+- **Cách làm:** sửa XML ở scratchpad, render từng trang bằng viewer diagrams.net để xem, nạp vào diagrams.net (tài khoản chủ dự án, Chrome) bằng `replaceFileData` rồi lưu. Tải lại 6 file từ Drive: khớp bản đã sửa (chỉ khác mã hóa xuống dòng).
+- **Đính chính DIAGRAMS-AUDIT-1206:**
+  - 6 cặp use case "đè nhau" thực ra không đè; chỉ khung bao chồng lên nhau.
+  - Đường nối Class 13 không bị tách.
+  - ERD thiếu 23 bảng, không phải 22.
+- **File:**
+  - Sửa `docs/diagrams/giai-thich-diagram.md`: viết lại theo trạng thái sau khi sửa, có chỗ chèn hình.
+  - Mới `docs/diagrams/giai-thich-diagram.docx` (5.3 MB, 73 hình render từ bản Drive). Mục lục là trường Word, cần cập nhật khi mở lần đầu.
+  - Chưa kiểm bố cục trong Word/LibreOffice vì máy không có; đã kiểm cấu trúc bằng mammoth: 73 hình, 10 mục cấp 1, 54 mục cấp 2.
+- **Chưa làm:**
+  - Hai bộ Package FE khác nhau → nhóm FE chọn.
+  - Class + Sequence cho tham vấn và lịch tháng (tùy chọn).
+  - Bản diagram trong repo vẫn cũ.
+- Chỉ tài liệu và diagram; không đổi code, không chạy migration (chỉ build Debug để xuất DDL). Không chạy Git.
+- **Commit gợi ý:** `docs(diagrams): add word explanation of every diagram with images` (file mới); `docs(diagrams): update diagram explanation after fixes`; `docs: record diagram fixes in progress`.
+
+## DIAGRAMS-CHANGELOG-1207 — Tài liệu tổng hợp các chỉnh sửa diagram — 2026-12-07 (UTC+07)
+
+- **Yêu cầu chủ dự án:** "Viết 1 file tổng hợp toàn bộ những chỉnh sửa của bạn".
+- **File mới:**
+  - `docs/diagrams/tong-hop-chinh-sua-diagram.md`: liệt kê từng file, từng trang đã sửa, trước/sau, lý do theo code, file repo đã đổi, cách làm, cách kiểm, cách quay lại bản trước và việc còn lại.
+  - `docs/diagrams/tong-hop-chinh-sua-diagram.docx`: bản Word cùng nội dung.
+- **Đối chiếu lại khi viết:**
+  - Use Case thêm 8 use case và đổi tên 1 use case.
+  - ERD Physical dời 2 bảng, Logical dời 2 entity (đúng theo so sánh toạ độ trước/sau).
+  - UseCaseDiagram+Context trên Drive có thêm một lần lưu lúc 00:32 07/12 (chỉ dời 2 ô), phần sửa vẫn còn đủ.
+- Chỉ tài liệu; không chạy Git.
+- **Commit gợi ý:** `docs(diagrams): add diagram change summary` (file .md mới); `docs(diagrams): add word diagram change summary` (file .docx mới); `docs: record diagram change summary in progress`.
+
+## ERD-INTEGRATED-1207 — Thêm 3 tab ERD nối thẳng bảng mới vào bảng cũ (để nhóm review) — 2026-12-07 (UTC+07)
+
+- **Yêu cầu chủ dự án:** "Copy ra một tab mới rồi nối lại, giữ tab cũ ở đó để hôm sau còn review cho cả nhóm".
+- **Đã làm trên Drive** (`WardMate_ERD_2.drawio`, cùng link, lưu lúc ~01:05 07/12):
+  - Thêm 3 tab: Conceptual / Logical / Physical ERD - Integrated (review).
+  - Mỗi tab là bản sao của tab gốc, nhưng:
+    - bỏ vùng "added after 04/11", ô tham chiếu và khung nét đứt;
+    - đặt từng nhóm bảng mới vào chỗ trống gần bảng liên quan nhất, không đè khối hay đường cũ;
+    - nối thẳng vào bảng cũ (FK nét liền, REF nét đứt).
+  - Conceptual đặt tay quanh User/Ward/Application.
+  - 6 tab cũ (3 ERD + 3 chú giải) không đổi một ô nào: đã tải lại từ Drive và so; 3 tab mới khớp bản dựng.
+- **Cách làm:** script `integrate-erd.cjs` trong scratchpad (tránh khối và đường cũ khi tìm chỗ); nạp qua diagrams.net trong Chrome. Lần thử đầu chèn dải trống làm trang bị kéo dãn nên đã bỏ cách đó.
+- **Tài liệu:**
+  - `docs/diagrams/giai-thich-diagram.md`: thêm mục 5.4, tổng 76 trang.
+  - `docs/diagrams/tong-hop-chinh-sua-diagram.md` và `.docx`: thêm phần 3 tab mới.
+  - Bản Word `giai-thich-diagram.docx` mới (76 hình) đã dựng nhưng **chưa chép được vào repo vì file đang mở trên máy** (Windows khóa); chép lại sau khi đóng file.
+- Không chạy Git.
+- **Commit gợi ý:** `docs(diagrams): describe integrated erd review tabs`; `docs: record integrated erd tabs in progress` (các file .docx đi theo commit file mới đã gợi ý trước).
+
+## SYNC-1207 + RESET-SCHEDULE-1207 — Đồng bộ 3 nhánh và xóa dữ liệu lịch làm việc — 2026-12-07 (UTC+07)
+
+- **Đồng bộ nhánh (chủ dự án yêu cầu "push toàn bộ code mới, đồng bộ hết các nhánh"):** `origin/kha` có thêm 19 commit của người khác (DOC-PDF-DEDUP-01; lịch/ca: giới hạn 8h/ngày, 48h/tuần, đổi yêu cầu đổi ca thành nghỉ ca, thống kê nghỉ; migration `20261206171124_ShiftLeaveRequestsUpdate`), `origin/main` đã gộp ở `cb7fed5`. Kéo `kha` lên `cb7fed5` (fast-forward), push `kha` `a44a505..cb7fed5` và `deploy` `a507c76..cb7fed5`; không force. Hiện `kha` = `main` = `deploy` = `cb7fed5`. Thay đổi chưa commit trong máy (PROGRESS.md, ui-test-scenarios.md) được giữ nguyên.
+- **Kiểm local trên `cb7fed5`:** build Release `-warnaserror` 0 cảnh báo, 0 lỗi; `dotnet test` 336/336 đạt. Migration ShiftLeaveRequestsUpdate **đã có** trong `__EFMigrationsHistory` của DB Workflow. Phiên này **không** build/deploy image mới.
+- **Xóa dữ liệu lịch (chủ dự án chọn "Tất cả, kể cả ngày lễ"):**
+  - DB Workflow: sao lưu trước bằng `pg_dump --data-only` 12 bảng → `E:\Code\CODE_FPT\9\SEP490\backup-wardmate\workflow-schedule-20261207.dump` (ngoài repo).
+  - Xóa trong một giao dịch bằng DELETE: `officer_shift_change_requests` 7, `officer_schedule_receipts` 21, `officer_shifts` 690, `ward_schedule_revisions` 21, `ward_week_patterns` 1, `officer_leave_decisions` 4, `officer_leave_draft_audit` 34, `officer_leave_drafts` 10, `officer_leave_document_revisions` 25, `officer_leaves` 10, `calendar_closures` 4, `ward_leave_templates` 1. Đếm lại: cả 12 bảng = 0. Gateway `/health` 200.
+- **Lưu ý:**
+  - Không xóa file trên Blob (mẫu đơn nghỉ, bản đơn nghỉ) nên còn file mồ côi.
+  - Ngày lễ/đóng cửa đã xóa hết. Hạn tiền kiểm của hồ sơ mới sẽ chỉ trừ thứ Bảy và Chủ nhật cho đến khi Ward Manager/IT Admin nhập lại ngày lễ.
+  - Phường cần tải lại mẫu đơn nghỉ và lập lại lịch tháng.
+  - Khôi phục: `pg_restore --data-only --disable-triggers` từ bản dump (có vòng khóa ngoại drafts↔revisions).
+
+## DEMO-WARM-1209 — Giữ 1 bản chạy cho 8 Container App trước buổi demo — 2026-12-09 (UTC+07)
+
+- **Yêu cầu:** chủ dự án ("mở lên đi vì ngày mai đi demo rồi", phiên Code bàn giao), chủ dự án xác nhận trực tiếp ở phiên Deploy "Cho phép, chạy đi". Không đổi code, image hay secret.
+- **Giá trị cũ (minReplicas / max):**
+
+  | App | Cũ | Mới |
+  |---|---|---|
+  | wardmate-gateway | 0 / 2 | 1 / 2 |
+  | wardmate-iam | 0 / 2 | 1 / 2 |
+  | wardmate-procedure-catalog | 0 / 2 | 1 / 2 |
+  | wardmate-documentform | 0 / 2 | 1 / 2 |
+  | wardmate-application-workflow | 0 / 2 | 1 / 2 |
+  | wardmate-aiocr | 0 / 2 | 1 / 2 |
+  | wardmate-gotenberg | 0 / 2 | 1 / 2 |
+  | wardmate-analytics-system | 1 / 2 | 1 / 2 (không đổi) |
+
+- **Lệnh:** `az containerapp update -g rg-wardmate -n <APP> --min-replicas 1` cho 7 app. Kết quả: cả 8 app `Succeeded`, `Running`, min 1.
+- **Health:** `/health/ready` của IAM, Catalog, DocumentForm, Workflow, AIOCR, Analytics → 200; `/health` của Gateway, Gotenberg → 200.
+- **Hoàn tác sau demo (hỏi chủ dự án trước):** chạy `az containerapp update -g rg-wardmate -n <APP> --min-replicas 0` cho 7 app ở trên. Giữ analytics-system ở 1 như trước. Giữ min 1 sẽ tiêu tín dụng Azure for Students liên tục.
+
+## PUSH-CHECK-1209 — Kiểm tra bật thông báo đẩy (FCM) — 2026-12-09 (UTC+07)
+
+- **Yêu cầu:** chủ dự án "Bật thông báo đẩy cho người dùng".
+- **Kiểm trên Azure** (chỉ đọc tên biến/secret, không in giá trị):
+  - `wardmate-analytics-system` chưa có `Push__*` và chưa có secret Firebase, nên push đang tắt.
+  - Bảng `push_devices` có trong DB thông báo nhưng 0 thiết bị.
+- **Chưa bật:** cần khóa service account của dự án Firebase mà app Mobile dùng. Chủ dự án chưa rõ app đã có Firebase chưa, nên đã lập file bàn giao cho nhóm FE/Mobile kiểm tra.
+- **File mới:** `docs/fe-handoff-2026-12-09-push.md`, gồm:
+  - tình trạng hiện tại;
+  - câu hỏi cho nhóm Mobile;
+  - hợp đồng `PUT /api/v1/system/push-devices` và `POST /api/v1/system/push-devices/unregister`;
+  - lệnh Cloud Shell để chủ dự án tự nhập secret;
+  - kịch bản kiểm thử.
+- Không đổi code, cấu hình Azure hay secret.
+- **Commit gợi ý:** `docs(handoff): add FE push notification checklist`.
+
+## AI-CITIZEN-1211 — AI hỗ trợ người dân rà soát hồ sơ, Giai đoạn A — 2026-12-11 (UTC+07)
+
+- **Yêu cầu:** mục 3 bảng trắng sau báo cáo ("AI hỗ trợ người dân kiểm tra hồ sơ"), theo handoff đề xuất của FE ngày 11/12; chủ dự án chốt 7 điểm theo đề xuất của BE (RAG tắt vẫn trả lời, cache bộ nhớ, hạn mức 3/20, giới hạn trạng thái verify, giữ `isValid`, che số định danh, lịch sử hỏi là dữ liệu không tin cậy). Giai đoạn B (mục 2, gợi ý từng dòng tờ khai) chưa làm.
+- **Endpoint mới:** `POST /api/v1/ai-ocr/applications/{applicationId}/citizen-assist`, body tùy chọn `{includeSubmissions?, includeSupportingDocuments?}`. 200 `CitizenAssistResult`; 400 `ai.invalid_input`; 403 `ai.not_application_owner`; 404/403 `ai.document_access_failed`; 409 `ai.application_not_editable`; 422 `ai.dossier_empty`; 429 `ai.feature_quota_exceeded`/`ai.daily_limit_reached`; 502 `ai.invalid_response`; 504 `ai.timeout`.
+- **Endpoint đổi:** `POST /api/v1/ai-ocr/documents/verify` nhận DOCX (422 `ai.docx_empty` khi rỗng), thêm `howToFix`, `disclaimer`, `cached`; chủ hồ sơ chỉ dùng khi `DRAFT`/`NEED_REVISION` (409). `GET /api/v1/ai/knowledge/usage` thêm `dailyCitizenAssistPerUser`.
+- **File mới:**
+  - `src/Services/WardMate.Services.AIOCR/WardMate.Services.AIOCR.Application/CitizenAssistContracts.cs`
+  - `src/Services/WardMate.Services.AIOCR/WardMate.Services.AIOCR.Infrastructure/AssistResultCache.cs`
+  - `tests/WardMate.UnitTests/Aiocr/CitizenAssistTests.cs`
+  - `docs/fe-handoff-2026-12-11-ai-support.md`
+- **File sửa:** AIOCR `Domain/AiRequestLog.cs` (CITIZEN_ASSIST, SeparateQuota), `Application/AiUsageContracts.cs`, `Application/AssistantContracts.cs`, `Application/DossierAssistContracts.cs`, `Infrastructure/AiUsageService.cs`, `Infrastructure/AuthorizedDocumentSource.cs`, `Infrastructure/DossierSource.cs` (tách bộ gom tệp dùng chung, thêm `LoadForCitizen`), `Infrastructure/GeminiAssistant.cs` (prompt "hỗ trợ", DOCX, `ReviewForCitizen`), `API/Controllers/AssistantController.cs`, `API/AssistantRegistration.cs`, `API/appsettings.json`; `docs/api-guide.md`, `docs/system-constraints.md`, `docs/CLAUDE_HANDOFF.md`.
+- **Kiểm tra local:** `dotnet build WardMate.sln -c Release -warnaserror -m:1` 0 lỗi, 0 cảnh báo; `dotnet test WardMate.sln -c Release` 354/354 đạt (thêm 18 ca test trong `CitizenAssistTests`: che số, mô tả yêu cầu, trạng thái, ghép kết quả, kiểm JSON, prompt, DOCX, hạn mức riêng, khóa cache, đọc hồ sơ người dân qua HTTP giả). Không gọi Gemini thật, không thử trên Azure.
+- **Triển khai:** chỉ deploy AIOCR; không migration/SQL, không sửa gateway. Tùy chọn `Assistant__DailyCitizenAssistPerUser` (mặc định 3).
+- **FE:** `docs/fe-handoff-2026-12-11-ai-support.md` (đổi nhãn verify, thẻ rà soát cả hồ sơ, xử lý lỗi).
+- **Chưa làm:** Giai đoạn B `form-lines/assist` (tách dòng mẫu DOCX theo `w14:paraId`, hạn mức 20/ngày, cache lần bấm đầu).
+- **Commit gợi ý:**
+  - `feat(aiocr): add separate daily quota for citizen dossier assist`
+  - `feat(aiocr): let verify read DOCX and return support disclaimer`
+  - `feat(aiocr): add citizen-assist dossier pre-check endpoint`
+  - `test(aiocr): cover citizen dossier assist`
+  - `docs: document AI citizen support phase A`
+
+## AI-CITIZEN-1211 Giai đoạn B — AI hỗ trợ điền từng dòng tờ khai — 2026-12-11 (UTC+07)
+
+- **Yêu cầu:** mục 2 bảng trắng ("Chọn field xong để xuất gợi ý"), chức năng 2 trong handoff FE 11/12; chủ dự án: "Làm Giai đoạn B".
+- **Endpoint mới:** `POST /api/v1/ai-ocr/form-lines/assist`, body `{applicationId, checklistId, templateId, lineKey?, lineText, conversation?, question?}`. 200 `FormLineAssistResult`; 400 `ai.invalid_input`; 403 `ai.not_application_owner`; 404 `ai.checklist_not_found`/`ai.template_not_in_checklist`/`ai.template_not_found`; 409 `ai.application_not_editable`; 422 `ai.template_unreadable`; 429 `ai.feature_quota_exceeded`/`ai.daily_limit_reached`; 502 `ai.invalid_response`; 504 `ai.timeout`. `GET /api/v1/ai/knowledge/usage` thêm `dailyFormLineAssistPerUser`.
+- **File mới:**
+  - `src/Services/WardMate.Services.AIOCR/WardMate.Services.AIOCR.Application/FormLineAssistContracts.cs`
+  - `src/Services/WardMate.Services.AIOCR/WardMate.Services.AIOCR.Infrastructure/FormTemplateLines.cs`
+  - `src/Services/WardMate.Services.AIOCR/WardMate.Services.AIOCR.Infrastructure/FormLineSource.cs`
+  - `src/Services/WardMate.Services.AIOCR/WardMate.Services.AIOCR.Infrastructure/FormLineAssistService.cs`
+  - `tests/WardMate.UnitTests/Aiocr/FormLineAssistTests.cs`
+- **File sửa:** AIOCR `Domain/AiRequestLog.cs` (`FORM_LINE_ASSIST`), `Application/AiUsageContracts.cs`, `Infrastructure/AiUsageService.cs` (hạn mức 20/ngày, tên tính năng trong thông báo), `Infrastructure/AssistResultCache.cs` (TTL theo mục), `Infrastructure/GeminiAssistant.cs` (`AssistLine`), `API/Controllers/AssistantController.cs`, `API/AssistantRegistration.cs`, `API/appsettings.json`; test `Aiocr/CitizenAssistTests.cs`; `docs/api-guide.md`, `docs/system-constraints.md`, `docs/CLAUDE_HANDOFF.md`, `docs/fe-handoff-2026-12-11-ai-support.md`.
+- **Kiểm tra local:** build Release `-warnaserror` 0 lỗi, 0 cảnh báo; `dotnet test` 373/373 đạt (thêm 19 ca trong `FormLineAssistTests`: tách dòng giữ paraId, khớp paraId/chữ/nhãn/tiền tố, ngữ cảnh, kiểm đầu vào, kiểm JSON, nội dung gửi AI, lọc nguồn, hạn mức, cache lần bấm đầu dùng chung, không cache hỏi tiếp/dòng lạ, kiểm quyền và tải phôi mẫu công khai qua HTTP giả). Không gọi Gemini thật.
+- **Triển khai:** chỉ deploy AIOCR (cùng Giai đoạn A); không migration/SQL, không sửa gateway. Tùy chọn `Assistant__DailyFormLineAssistPerUser` (mặc định 20).
+- **Còn lại:** FE làm nút "AI hỗ trợ dòng này" trong `DocxOnlineEditor` (handoff mục 4). Mobile không làm (không có trình điền). Người quản trị mẫu nên kiểm vài mẫu có `w14:paraId` (mẫu không có vẫn chạy, khớp theo chữ).
+- **Commit gợi ý:**
+  - `feat(aiocr): add form template line extraction and matching`
+  - `feat(aiocr): add form line assist contracts and source`
+  - `feat(aiocr): add form-lines/assist endpoint with own quota and cache`
+  - `test(aiocr): cover form line assist`
+  - `docs: document AI form line assist`
