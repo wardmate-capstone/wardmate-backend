@@ -3,6 +3,30 @@
 
 # WardMate — Nhật ký phát triển
 
+## LEAVE-QUOTA-AND-HOLIDAY-NOTICE-1211 — Thông báo ngày nghỉ khi đăng nhập, Hạn mức ngày nghỉ 2 cấp & Quy tắc 0.5/1 ngày | 2026-12-11 22:56 (Asia/Saigon)
+
+- **Phạm vi thực hiện:**
+  1. **Thông báo ngày nghỉ lễ khi `MANAGER` / `FRONT_DESK_OFFICER` đăng nhập (`HOLIDAY-LOGIN-01`):**
+     - `GET /api/v1/staffing/closures/today?notifyInApp=true` (`workflow.staffing.read`): kiểm tra ngày hôm nay (`UTC+07:00`) có `CalendarClosure` đang hiệu lực (quốc gia hoặc đúng phường của người gọi) để FE hiển thị popup/banner ngay khi vào hệ thống; đồng thời chống gửi trùng qua `holiday_login_notices` (`(user_id, notice_date)`), đẩy tối đa 1 sự kiện `STAFFING` (`Status = "HOLIDAY_TODAY"`) mỗi ngày/người qua Outbox → RabbitMQ → `AnalyticsSystem` (`WorkflowNotificationConsumer`, `NotificationInboxWorker`) tạo thông báo In-App + SignalR.
+  2. **API đặt hạn mức ngày nghỉ 2 cấp theo năm (`LEAVE-QUOTA-01`):**
+     - Thêm `LeaveAllowancePolicy` (`leave_allowance_policies`): `IT_ADMIN` (`workflow.calendar.manage`) đặt trần toàn hệ thống theo năm qua `GET/PUT /api/v1/staffing/leave-quotas/global`; `MANAGER` (`workflow.staffing.manage`) đặt cho phường mình qua `GET/PUT /api/v1/staffing/leave-quotas/ward` (không vượt trần Admin); cán bộ/Manager xem số dư qua `GET /api/v1/staffing/leave-quotas/my`.
+     - Chặn vượt hạn mức **ngay từ lúc gửi đơn** (`POST /leaves`, `leave-drafts` `Create`/`Edit`/`Submit`, `POST /shift-change-requests` — tính cộng cả `APPROVED` + `PENDING` ở `OfficerLeaves` lẫn `ShiftChanges`) và kiểm tra lại khi duyệt (`DecideLeave`, `DecideChange`).
+  3. **Giới hạn tối đa 2 ca/ngày & Tính nửa ngày / 1 ngày nghỉ (`WF-WS-09`, `WF-WS-10`):**
+     - Ràng buộc tối đa **2 ca làm việc/ngày** (`ShiftDurationRules.MaxDailyShifts = 2`) tại `StaffingService.CreateShift`, `MonthlyScheduleService.Week`, và `MonthlyScheduleService.Conflicts` (`DAILY_SHIFT_LIMIT_EXCEEDED:...`).
+     - `LeaveStatisticsCalculator`: đổi `ApprovedDays` (`Totals`, `ByOfficer`, `MonthlyBreakdown`) sang `double`; ngày có 2 ca nghỉ 1 ca tính `0.5` ngày, nghỉ hết hoặc ngày có 1 ca tính `1.0` ngày (kể cả ca bị hủy do `ShiftChangeRequest APPROVED`).
+- **Tệp đã sửa / thêm mới:**
+  - Domain: `LeaveAllowancePolicy.cs`, `HolidayLoginNotice.cs` (mới)
+  - Application: `LeaveQuotaContracts.cs` (mới), `CalendarContracts.cs`, `ShiftDurationRules.cs`, `StaffingContracts.cs`, `LeaveStatisticsCalculator.cs`
+  - Infrastructure & Migration: `LeaveQuotaService.cs` (mới), `CalendarClosureService.cs`, `StaffingService.cs`, `LeaveDraftService.cs`, `MonthlyScheduleService.cs`, `WorkflowDbContext.cs`, `ProcedureCatalogClient.cs`, `Migrations/20261211154622_AddLeaveQuotasAndHolidayLoginNotices*` (mới), `docs/sql/workflow-leave-quotas-and-holiday-notices.sql` (mới)
+  - API & Analytics: `LeaveQuotasController.cs` (mới), `CalendarClosuresController.cs`, `WorkflowNotificationConsumer.cs`, `NotificationInboxWorker.cs`
+  - Tests & Docs: `tests/WardMate.UnitTests/Workflow/LeaveQuotaAndHolidayNoticeTests.cs` (mới, 3 tests), `docs/api-guide.md`, `docs/system-constraints.md`, `PROGRESS.md`
+- **Build & Test (`WardMate.sln -c Release`):**
+  - Build: `dotnet build WardMate.sln -c Release -warnaserror --no-restore --disable-build-servers -m:1` → **0 lỗi, 0 cảnh báo**.
+  - Test: `dotnet test WardMate.sln -c Release --no-build --disable-build-servers -m:1` → **350/350 PASS** (unit-level InMemory DB; chưa chạy SQL `docs/sql/workflow-leave-quotas-and-holiday-notices.sql` trên Supabase và chưa deploy `ApplicationWorkflow` + `AnalyticsSystem` lên Azure).
+- **Ghi chú FE / Breaking note nhỏ:**
+  - `approvedDays` trong `GET /api/v1/staffing/leaves/statistics` chuyển từ `int` sang `double` để biểu diễn `0.5`, `1.5`...
+  - Khi `MANAGER`/`FRONT_DESK_OFFICER` đăng nhập thành công, FE gọi `GET /api/v1/staffing/closures/today` để hiện popup nếu `isHoliday == true` (backend tự phát In-App notice 1 lần/ngày).
+
 ## DEPLOY-AZURE-1210 — Deploy ApplicationWorkflow (CALENDAR-YEARLY-1210) lên Azure | 2026-12-10 20:31 (Asia/Saigon)
 
 - **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `1bc0a89`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, cập nhật `wardmate-application-workflow` trên `rg-wardmate` theo `docs/antigravity-azure-runbook.md` (không có migration DB mới).
