@@ -122,9 +122,9 @@ public sealed class CitizenAssistTests
     public void Citizen_assist_has_its_own_quota()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Assistant:DailyCitizenAssistPerUser"] = "5" }).Build();
-        Assert.Equal(5, AiUsageService.OwnLimit(AiOperations.CitizenAssist, config));
-        Assert.Equal(AiUsageService.DefaultCitizenAssistPerUser, AiUsageService.OwnLimit(AiOperations.CitizenAssist, new ConfigurationBuilder().Build()));
-        Assert.Null(AiUsageService.OwnLimit(AiOperations.Chat, config));
+        Assert.Equal(5, AiUsageService.OwnLimit(AiOperations.CitizenAssist, new WardMate.RuntimeSettings.RuntimeSettingsStore(config)));
+        Assert.Equal(AiUsageService.DefaultCitizenAssistPerUser, AiUsageService.OwnLimit(AiOperations.CitizenAssist, new WardMate.RuntimeSettings.RuntimeSettingsStore(new ConfigurationBuilder().Build())));
+        Assert.Null(AiUsageService.OwnLimit(AiOperations.Chat, new WardMate.RuntimeSettings.RuntimeSettingsStore(config)));
         Assert.Contains(AiOperations.CitizenAssist, AiOperations.Limited);
         Assert.Contains(AiOperations.CitizenAssist, AiOperations.SeparateQuota);
     }

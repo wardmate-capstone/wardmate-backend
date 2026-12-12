@@ -124,7 +124,7 @@ public sealed class FormLineAssistTests
     [Fact]
     public void Form_line_assist_has_its_own_quota()
     {
-        Assert.Equal(AiUsageService.DefaultFormLineAssistPerUser, AiUsageService.OwnLimit(AiOperations.FormLineAssist, new ConfigurationBuilder().Build()));
+        Assert.Equal(AiUsageService.DefaultFormLineAssistPerUser, AiUsageService.OwnLimit(AiOperations.FormLineAssist, new WardMate.RuntimeSettings.RuntimeSettingsStore(new ConfigurationBuilder().Build())));
         Assert.Contains(AiOperations.FormLineAssist, AiOperations.SeparateQuota);
         Assert.Contains(AiOperations.FormLineAssist, AiOperations.Limited);
         Assert.Equal("AI hỗ trợ điền tờ khai", AiUsageService.FeatureName(AiOperations.FormLineAssist));
