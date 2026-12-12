@@ -17,7 +17,8 @@ public static class DocxUpload
     public static async Task<Result<byte[]>> ReadAsync(Stream source, string name, long length, CancellationToken ct)
     {
         if (length <= 0) return DocumentFormErrors.EmptyFile;
-        if (length > MaxBytes) return DocumentFormErrors.FileTooLarge(MaxBytes);
+        var limit = UploadLimits.Docx; // SYS-SETTINGS-01
+        if (length > limit) return DocumentFormErrors.FileTooLarge(limit);
         var ext = Path.GetExtension(name);
         if (!string.Equals(ext, ".docx", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(ext, ".doc", StringComparison.OrdinalIgnoreCase))
@@ -28,7 +29,7 @@ public static class DocxUpload
         int count;
         while ((count = await source.ReadAsync(chunk, ct)) > 0)
         {
-            if (buffer.Length + count > MaxBytes) return DocumentFormErrors.FileTooLarge(MaxBytes);
+            if (buffer.Length + count > limit) return DocumentFormErrors.FileTooLarge(limit);
             await buffer.WriteAsync(chunk.AsMemory(0, count), ct);
         }
         var bytes = buffer.ToArray();

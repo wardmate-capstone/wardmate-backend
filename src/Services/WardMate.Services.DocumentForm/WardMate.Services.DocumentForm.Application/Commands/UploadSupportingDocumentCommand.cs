@@ -31,7 +31,6 @@ public sealed class UploadSupportingDocumentCommandHandler
     private static readonly HashSet<string> ConvertedExtensions = new(StringComparer.OrdinalIgnoreCase) { ".heic", ".heif", ".webp" };
     private const int ConvertedMaxEdge = 3000;
 
-    private const long MaxFileSizeBytes = 20 * 1024 * 1024; // 20 MB
 
     private readonly IDocumentDbContext _dbContext;
     private readonly IBlobStorageClient _blobClient;
@@ -87,9 +86,9 @@ public sealed class UploadSupportingDocumentCommandHandler
             return DocumentFormErrors.EmptyFile;
         }
 
-        if (request.FileSizeBytes > MaxFileSizeBytes)
+        if (request.FileSizeBytes > Services.UploadLimits.Supporting) // SYS-SETTINGS-01
         {
-            return DocumentFormErrors.FileTooLarge(MaxFileSizeBytes);
+            return DocumentFormErrors.FileTooLarge(Services.UploadLimits.Supporting);
         }
 
         var ext = Path.GetExtension(request.FileName);

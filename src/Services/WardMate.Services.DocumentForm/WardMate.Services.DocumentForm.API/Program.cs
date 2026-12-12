@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using WardMate.Auditing;
 using WardMate.Services.DocumentForm.API.Security;
 
@@ -78,22 +79,25 @@ try
     builder.Services.AddWardMateBrowserCors(builder.Configuration, builder.Environment);
 
     // DOC-QR-06a: API QR công khai giới hạn theo IP người gọi để không dò hàng loạt.
+    // SYS-SETTINGS-01: giới hạn nằm trong khóa phân vùng nên IT_ADMIN đổi là có hiệu lực ngay.
+    builder.Services.AddRuntimeSettings(builder.Configuration);
+    static int PerMinute(HttpContext c, string key) => c.RequestServices.GetRequiredService<WardMate.RuntimeSettings.IRuntimeSettings>().Get(key);
     builder.Services.AddRateLimiter(o =>
     {
         o.RejectionStatusCode = 429;
         o.AddPolicy("public-qr", context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
-            CallerIp.Of(context), _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+            PerMinute(context, WardMate.RuntimeSettings.SettingKeys.PublicQrPerMinutePerIp) + "|" + CallerIp.Of(context), key => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
             {
-                PermitLimit = Math.Clamp(builder.Configuration.GetValue("PublicQr:MaxRequestsPerMinutePerIp", 30), 5, 1000),
+                PermitLimit = int.Parse(key[..key.IndexOf('|')]),
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0,
                 AutoReplenishment = true
             }));
         // DOC-TPL-PUB-01: tải/xem phôi mẫu công khai; mỗi lần "Xem" trên FE cũng là một lần tải nên hạn mức rộng hơn QR.
         o.AddPolicy("public-forms", context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
-            CallerIp.Of(context), _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+            PerMinute(context, WardMate.RuntimeSettings.SettingKeys.PublicFormsPerMinutePerIp) + "|" + CallerIp.Of(context), key => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
             {
-                PermitLimit = Math.Clamp(builder.Configuration.GetValue("PublicForms:MaxRequestsPerMinutePerIp", 60), 5, 1000),
+                PermitLimit = int.Parse(key[..key.IndexOf('|')]),
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0,
                 AutoReplenishment = true
@@ -168,6 +172,7 @@ try
 
 
     var app = builder.Build();
+    WardMate.Services.DocumentForm.Application.Services.UploadLimits.Settings = app.Services.GetRequiredService<WardMate.RuntimeSettings.IRuntimeSettings>();
 
 
 
