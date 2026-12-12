@@ -5456,3 +5456,77 @@ Nguyên tắc chung: AI **chỉ hỗ trợ**. Kết quả không phải kết qu
 - **Lưu ý FE:** kết quả `citizen-assist` đã lưu cache trước khi deploy còn tối đa 24 giờ (mất khi AIOCR khởi động lại, deploy là khởi động lại). AI vẫn có thể sai với ảnh chụp sai loại giấy tờ; BE chỉ chặn cứng trường hợp DOCX trùng tờ khai.
 
 **Triển khai:** chỉ AIOCR; không migration, không sửa gateway. Cấu hình tùy chọn: `Gemini__ReviewTemperature` (mặc định 0.2, âm = không gửi), `Gemini__ReviewModel` (mặc định rỗng; đổi model phải được chủ dự án cho phép).
+
+## Admin toàn quyền các con số hệ thống — 12/12/2026 (SYS-SETTINGS-01)
+
+**Mục đích:** IT_ADMIN sửa các con số vận hành (hạn mức AI, hạn tiền kiểm, giờ làm, dung lượng tệp, đăng nhập, lưu trữ…) ngay trên giao diện, không cần sửa code hay khởi động lại. Danh sách khóa cố định trong `SettingCatalog` (thư viện `WardMate.RuntimeSettings`); khóa ngoài danh sách trả 404. Mỗi lần sửa ghi nhật ký (`/api/v1/system/audit-logs`).
+
+**Ai dùng:** chỉ `IT_ADMIN` (qua gateway `/api/v1/system/**`, dịch vụ AnalyticsSystem). Cần `SystemAdministration:Enabled = true`, nếu không trả 503 `system.administration_disabled`.
+
+### GET `/api/v1/system/settings` (mở rộng)
+
+Trả **toàn bộ** khóa trong danh mục (trước đây chỉ `analytics.lookbackDays`). Mỗi phần tử:
+
+```jsonc
+{ "key": "deadline.workingMinutes", "value": 2700, "version": 0, "updatedBy": null, "updatedAtUtc": null,
+  "group": "DEADLINE",            // AI | DEADLINE | SYSTEM — để FE chia tab
+  "service": "APPLICATION_WORKFLOW",
+  "label": "Thời hạn tiền kiểm", "unit": "phút làm việc", "min": 60, "max": 100000, "defaultValue": 2700,
+  "description": "Mặc định 2700 phút = 45 giờ làm việc. Chỉ áp dụng cho hồ sơ gửi tiền kiểm sau lúc sửa.",
+  "isDefault": true }             // true = Admin chưa đặt; dịch vụ đang dùng cấu hình riêng hoặc mặc định
+```
+
+- Khi `isDefault = true`, `value` là mặc định của danh mục (riêng khóa của AnalyticsSystem là giá trị cấu hình thật). Nếu đội vận hành từng đặt biến môi trường cũ cho dịch vụ khác (ví dụ `Assistant__DailyCitizenAssistPerUser`), dịch vụ đó vẫn dùng biến môi trường cho tới khi Admin đặt giá trị.
+- `GET /api/v1/system/settings/{key}` trả một phần tử như trên.
+
+### PUT `/api/v1/system/settings/{key}` (mở rộng)
+
+Body `{ "value": 3600, "expectedVersion": 0, "reason": "Tăng hạn tiền kiểm cho đợt cao điểm" }`.
+- `value` phải trong `[min, max]` của khóa; `deadline.dayStartMinute` phải nhỏ hơn `deadline.dayEndMinute` (so với giá trị hiện hành của khóa kia). Sai → 400 `system.invalid_setting`, `detail` nói rõ khoảng hợp lệ.
+- `expectedVersion` = `version` vừa đọc (0 nếu `isDefault`). Lệch → 409 `system.setting_conflict`: đọc lại rồi sửa.
+- `reason` 3–500 ký tự.
+- 200 trả phần tử mới (`isDefault = false`, `version` tăng 1).
+
+### POST `/api/v1/system/settings/{key}/reset` (mới)
+
+Body `{ "expectedVersion": 3, "reason": "Quay về mặc định" }`. Xóa giá trị Admin đã đặt; dịch vụ quay về cấu hình cũ/mặc định. Ghi nhật ký `system.setting.reset`. 200 trả phần tử với `isDefault = true`, `version = 0`. Lỗi như PUT.
+
+### Khi nào có hiệu lực
+
+- Các dịch vụ đọc lại giá trị mỗi `RuntimeSettings:RefreshSeconds` (mặc định 30 giây). Không cần khởi động lại.
+- **Thời hạn tiền kiểm, giờ làm, ngày làm, tạm dừng khi chờ bổ sung:** chỉ hồ sơ **gửi tiền kiểm sau lúc sửa**; hồ sơ đang chạy giữ hạn đã chụp lúc gửi (đúng quy tắc snapshot).
+- **Thời hạn phiên đăng nhập:** chỉ token cấp sau lúc sửa.
+- **Dung lượng tệp:** trần cứng 20 MB (giới hạn request/ingress); Admin chỉ chỉnh trong khoảng danh mục cho phép.
+
+### Danh mục khóa (đợt 1)
+
+| Nhóm | Khóa | Mặc định | Khoảng |
+|---|---|---|---|
+| AI | `ai.dailyRequestsPerUser` | 30 | 0–10000 |
+| AI | `ai.dailyRequestsTotal` | 500 | 0–1000000 |
+| AI | `ai.dailyGuestRequestsTotal` / `ai.dailyGuestRequestsPerIp` | 200 / 10 | 0–1000000 / 0–10000 |
+| AI | `ai.guestRequestsPerMinute` | 5 | 1–60 |
+| AI | `ai.dailyCitizenAssistPerUser` / `ai.dailyFormLineAssistPerUser` | 3 / 20 | 0–1000 |
+| AI | `ai.maxOutputTokens` | 4096 | 256–8192 |
+| AI | `ai.reviewTemperaturePercent` | 20 (= 0.2) | -1–200 (-1 = không gửi) |
+| AI | `ai.ragTopK` / `ai.ragMinScorePercent` | 5 / 55 | 1–10 / 0–100 |
+| AI | `ai.knowledgePdfMaxMb` | 10 | 1–20 |
+| DEADLINE | `deadline.workingMinutes` | 2700 (45 giờ) | 60–100000 |
+| DEADLINE | `deadline.dayStartMinute` / `deadline.dayEndMinute` | 450 (07:30) / 990 (16:30) | 0–1439 / 1–1440 |
+| DEADLINE | `deadline.workingDaysMask` | 31 (Thứ Hai–Thứ Sáu) | 1–127 (T2=1, T3=2, T4=4, T5=8, T6=16, T7=32, CN=64) |
+| DEADLINE | `deadline.pauseOnRevision` | 1 | 0–1 |
+| SYSTEM | `file.supportingDocumentMaxMb` / `file.docxMaxMb` | 20 / 20 | 1–20 |
+| SYSTEM | `file.avatarMaxMb` / `file.leaveAttachmentMaxMb` | 10 / 10 | 1–20 |
+| SYSTEM | `login.maxFailures` / `login.windowMinutes` / `login.requestsPerMinutePerIp` | 10 / 15 / 30 | 3–100 / 1–1440 / 5–1000 |
+| SYSTEM | `auth.accessTokenMinutes` / `auth.refreshTokenDays` | 15 / 7 | 1–60 / 1–30 |
+| SYSTEM | `public.formsRequestsPerMinutePerIp` / `public.qrRequestsPerMinutePerIp` | 60 / 30 | 5–1000 |
+| SYSTEM | `analytics.lookbackDays` | 7 | 1–366 |
+| SYSTEM | `system.healthIntervalSeconds` | 300 | 30–3600 |
+| SYSTEM | `system.healthRetentionDays` / `system.backupRetentionDays` | 30 / 30 | 1–3650 |
+| SYSTEM | `system.accountSecurityRetentionDays` | 30 | 2–365 |
+
+**Không có trong danh mục (giữ trong code):** độ dài cột DB, giới hạn kỹ thuật của Gemini (tệp gửi AI, số tệp/hồ sơ), chuỗi timeout AI-TIMEOUT-01, cỡ đoạn kiến thức, ca trực (8 giờ/ngày, 48 giờ/tuần).
+
+**Thay đổi phụ:** `GET .../leave-drafts/settings` trả `maxDocxBytes` theo `file.leaveAttachmentMaxMb`. Lỗi 413 PDF kiến thức nêu đúng số MB hiện hành. Lỗi ảnh đại diện quá lớn đổi thành "Ảnh vượt dung lượng tối đa cho phép.".
+
+**Nội bộ (không qua gateway):** `GET /internal/v1/system/settings` trên AnalyticsSystem, header `X-Analytics-Key` = `Analytics:ServiceKey`; trả `[{ "key", "value" }]` các khóa Admin đã đặt.
