@@ -22,6 +22,14 @@ public sealed class SystemAdministrationController(ISystemAdministration service
         return Ok(await service.Update(key, request, new(access.UserId,
             metadata.ClientIp, metadata.TraceId), ct));
     }
+    // SYS-SETTINGS-01: bỏ giá trị đã đặt, dịch vụ quay về cấu hình cũ/mặc định.
+    [HttpPost("settings/{key}/reset"), ProducesResponseType<SystemSettingDto>(200)]
+    public async Task<IActionResult> Reset(string key, ResetSystemSetting request, CancellationToken ct)
+    {
+        var access = (NotificationAccess)HttpContext.Items["analytics.access"]!;
+        var metadata = (SystemAuditRequest)HttpContext.Items[typeof(SystemAuditRequest)]!;
+        return Ok(await service.Reset(key, request, new(access.UserId, metadata.ClientIp, metadata.TraceId), ct));
+    }
     [HttpGet("audit-logs"), ProducesResponseType<AnalyticsPage<SystemAuditDto>>(200)]
     public async Task<IActionResult> Audits(CancellationToken ct, DateTime? from = null, DateTime? to = null,
         int page = 1, int pageSize = 20) => Ok(await service.Audits(from, to, page, pageSize, ct));

@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -66,7 +67,7 @@ public sealed class BusinessAuditStore(AnalyticsDbContext db, IConfiguration con
         if(!Object(m.EntityKey) || !m.EntityKey.EnumerateObject().Any()) return false;
         if(m.Source=="analytics" && m.Entity=="system_settings")
             return m.EntityKey.EnumerateObject().Count()==1 && m.EntityKey.TryGetProperty("Key",out var key) &&
-                key.ValueKind==JsonValueKind.String && key.GetString()==SystemAdministration.LookbackKey;
+                key.ValueKind==JsonValueKind.String && SettingCatalog.Find(key.GetString()!) is not null;
         return m.EntityKey.EnumerateObject().All(p=>new[]{"id","userid","roleid","permissionid"}.Contains(p.Name.Replace("_", "").ToLowerInvariant()) &&
             (p.Value.ValueKind==JsonValueKind.Number && p.Value.TryGetInt64(out _) ||
              p.Value.ValueKind==JsonValueKind.String && Guid.TryParse(p.Value.GetString(),out _)));

@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
@@ -14,7 +15,8 @@ namespace WardMate.Services.AnalyticsSystem.Infrastructure;
 public sealed class SystemBackupWorker(
     IServiceScopeFactory scopes,
     IConfiguration config,
-    ILogger<SystemBackupWorker> logger) : BackgroundService
+    ILogger<SystemBackupWorker> logger,
+    IRuntimeSettings settings) : BackgroundService
 {
     private DateTime _lastRetentionRunUtc = DateTime.MinValue;
 
@@ -280,8 +282,8 @@ public sealed class SystemBackupWorker(
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(353535, 5)", ct);
 
-            var healthRetentionDays = config.GetValue("SystemHealth:RetentionDays", 30);
-            var backupRetentionDays = config.GetValue("SystemBackups:RetentionDays", 30);
+            var healthRetentionDays = settings.Get(SettingKeys.HealthRetentionDays);
+            var backupRetentionDays = settings.Get(SettingKeys.BackupRetentionDays);
 
             if (healthRetentionDays < 1 || backupRetentionDays < 1) throw new InvalidOperationException("Invalid retention days");
 

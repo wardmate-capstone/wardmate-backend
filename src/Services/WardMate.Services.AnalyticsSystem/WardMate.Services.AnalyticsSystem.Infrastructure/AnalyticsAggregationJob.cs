@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -8,16 +9,13 @@ using WardMate.Services.AnalyticsSystem.Domain;
 namespace WardMate.Services.AnalyticsSystem.Infrastructure;
 
 public sealed class AnalyticsAggregationJob(AnalyticsDbContext db, IAnalyticsWorkflowClient workflow,
-    IConfiguration config, TimeProvider clock, ILogger<AnalyticsAggregationJob> logger)
+    TimeProvider clock, ILogger<AnalyticsAggregationJob> logger, IRuntimeSettings settings)
 {
     [AutomaticRetry(Attempts = 3)]
     public async Task Refresh(CancellationToken ct)
     {
         var today = DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(TimeSpan.FromHours(7)).DateTime);
-        var days = config.GetValue("Analytics:LookbackDays", 7);
-        if (config.GetValue("SystemAdministration:Enabled", false))
-            days = await db.SystemSettings.AsNoTracking().Where(x => x.Key == SystemAdministration.LookbackKey)
-                .Select(x => (int?)x.Value).SingleOrDefaultAsync(ct) ?? days;
+        var days = settings.Get(SettingKeys.AnalyticsLookbackDays); // SYS-SETTINGS-01: giá trị IT_ADMIN đặt → cấu hình cũ → 7.
         await Rebuild(today.AddDays(1 - days), today, ct);
     }
     /// <summary>ANA-08b: chỉ tổng hợp lại ngày hôm nay (UTC+7) để số liệu trong ngày không phải chờ lịch 01:15.</summary>

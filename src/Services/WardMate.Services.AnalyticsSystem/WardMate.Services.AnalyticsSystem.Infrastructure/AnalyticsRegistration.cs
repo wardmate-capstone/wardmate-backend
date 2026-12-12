@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using WardMate.Auditing;
 using System.Text;
 using Hangfire;
@@ -37,6 +38,8 @@ public static class AnalyticsRegistration
             http.MaxResponseContentBufferSize = 65536;
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<ISystemAdministration, SystemAdministration>();
+        services.AddRuntimeSettings(config); // SYS-SETTINGS-01
+        services.AddHostedService<LocalRuntimeSettingsRefresher>();
         services.AddScoped<IBusinessAuditStore, BusinessAuditStore>();
         services.AddScoped<AnalyticsAggregationJob>();
         services.AddHttpClient<IAnalyticsWorkflowClient, AnalyticsWorkflowClient>(http =>

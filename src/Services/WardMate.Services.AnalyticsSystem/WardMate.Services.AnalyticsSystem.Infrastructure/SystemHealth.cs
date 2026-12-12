@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -10,7 +11,7 @@ using WardMate.Services.AnalyticsSystem.Domain;
 
 namespace WardMate.Services.AnalyticsSystem.Infrastructure;
 
-public sealed class SystemHealth(AnalyticsDbContext db, IConfiguration config) : ISystemHealth
+public sealed class SystemHealth(AnalyticsDbContext db, IConfiguration config, IRuntimeSettings settings) : ISystemHealth
 {
     public async Task<Guid> RequestCheck(Guid actorId, CancellationToken ct)
     {
@@ -41,7 +42,7 @@ public sealed class SystemHealth(AnalyticsDbContext db, IConfiguration config) :
             var row = await db.ServiceHealthLogs.AsNoTracking().Where(x => x.ServiceName == target.Key)
                 .OrderByDescending(x => x.CheckedAtUtc).ThenByDescending(x => x.Id).FirstOrDefaultAsync(ct);
             result.Add(row is null ? new(Guid.Empty, target.Key, "Unknown", null, 0, "not_checked", default)
-                : row.CheckedAtUtc < DateTime.UtcNow.AddSeconds(-2 * config.GetValue("SystemHealth:IntervalSeconds", 300))
+                : row.CheckedAtUtc < DateTime.UtcNow.AddSeconds(-2 * settings.Get(SettingKeys.HealthIntervalSeconds))
                 ? Map(row) with { Status = "Unknown", ErrorCode = "stale_observation" } : Map(row));
         }
         return result.ToArray();
@@ -67,12 +68,12 @@ public sealed class SystemHealth(AnalyticsDbContext db, IConfiguration config) :
 }
 
 public sealed class SystemHealthWorker(IServiceScopeFactory scopes, IHttpClientFactory clients,
-    IConfiguration config, ILogger<SystemHealthWorker> logger) : BackgroundService
+    IConfiguration config, ILogger<SystemHealthWorker> logger, IRuntimeSettings settings) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!config.GetValue("SystemHealth:Enabled", false)) return;
-        var interval = config.GetValue("SystemHealth:IntervalSeconds", 300);
+        var interval = settings.Get(SettingKeys.HealthIntervalSeconds);
         if (interval is < 30 or > 3600) throw new InvalidOperationException("SystemHealth interval must be 30..3600 seconds.");
         var targets = config.GetSection("SystemHealth:Targets").GetChildren().Select(x => (Name: x.Key, Url: x.Value)).ToArray();
         if (targets.Length == 0)
@@ -95,6 +96,7 @@ public sealed class SystemHealthWorker(IServiceScopeFactory scopes, IHttpClientF
                 await using var transaction = await db.Database.BeginTransactionAsync(stoppingToken);
                 // Serializes collectors across replicas; transaction-scoped lock is released on failure.
                 await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(353535, 1)", stoppingToken);
+                interval = settings.Get(SettingKeys.HealthIntervalSeconds); // SYS-SETTINGS-01: đổi chu kỳ không cần khởi động lại.
                 var newest = await db.ServiceHealthLogs.MaxAsync(x => (DateTime?)x.CheckedAtUtc, stoppingToken);
                 var pending = await db.HealthCheckRequests.Where(x => x.CompletedAtUtc == null).ToArrayAsync(stoppingToken);
                 if (pending.Length > 0 || !newest.HasValue || newest < DateTime.UtcNow.AddSeconds(-interval))
