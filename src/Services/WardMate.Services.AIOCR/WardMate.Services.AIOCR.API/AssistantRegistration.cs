@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using WardMate.Auditing;
 using System.Text;
 using System.Text.Json;
@@ -42,17 +43,19 @@ public static class AssistantRegistration
                 return Task.CompletedTask;
             } };
         });
+        services.AddRuntimeSettings(config); // SYS-SETTINGS-01
         services.AddAuthorization();
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = 429;
             // Signed-in users are limited per account; anonymous chat per client address, with a lower limit.
-            var guestPerMinute = Math.Clamp(config.GetValue("Assistant:GuestRequestsPerMinute", 5), 1, 60);
+            // SYS-SETTINGS-01: giới hạn nằm trong khóa phân vùng nên đổi giá trị có hiệu lực ngay, không cần khởi động lại.
+            static int GuestPerMinute(HttpContext c) => c.RequestServices.GetRequiredService<IRuntimeSettings>().Get(SettingKeys.AiGuestPerMinute);
             options.AddPolicy("assistant", context => context.User.FindFirst("sub")?.Value is { } sub
                 ? RateLimitPartition.GetFixedWindowLimiter(sub, _ => new FixedWindowRateLimiterOptions
                     { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true })
-                : RateLimitPartition.GetFixedWindowLimiter("guest:" + ClientAddress.Of(context), _ => new FixedWindowRateLimiterOptions
-                    { PermitLimit = guestPerMinute, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
+                : RateLimitPartition.GetFixedWindowLimiter("guest:" + GuestPerMinute(context) + ":" + ClientAddress.Of(context), key => new FixedWindowRateLimiterOptions
+                    { PermitLimit = int.Parse(key.Split(':')[1]), Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
         });
         services.AddSourceAudit<ChatDbContext>(config, "aiocr");
         services.AddDbContext<ChatDbContext>((sp, o) => o.AddInterceptors(sp.GetRequiredService<AuditConnectionInterceptor>()).UseNpgsql(config.GetConnectionString("AiOcrDatabase")

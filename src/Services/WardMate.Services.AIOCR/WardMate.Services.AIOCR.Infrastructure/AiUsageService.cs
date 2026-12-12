@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -11,7 +12,7 @@ namespace WardMate.Services.AIOCR.Infrastructure;
 // Daily limits keep Gemini inside its free quota. Counting is per UTC+07 day and not locked: concurrent calls
 // at the limit may pass by a few requests. Logs use their own DbContext so a rolled-back chat turn keeps its log row.
 public sealed class AiUsageService(DbContextOptions<ChatDbContext> options, IConfiguration config, IHttpContextAccessor http,
-    TimeProvider clock, ILogger<AiUsageService> logger) : IAiUsage
+    TimeProvider clock, ILogger<AiUsageService> logger, IRuntimeSettings settings) : IAiUsage
 {
     public const int DefaultPerUser = 30;
     public const int DefaultTotal = 500;
@@ -21,23 +22,24 @@ public sealed class AiUsageService(DbContextOptions<ChatDbContext> options, ICon
     // Per-address guest counts live in memory only (no IP is stored in the database). They reset when the replica restarts.
     private static readonly MemoryCache GuestCounts = new(new MemoryCacheOptions { SizeLimit = 50_000 });
 
-    public static int PerUser(IConfiguration c) => Math.Clamp(c.GetValue("Assistant:DailyRequestsPerUser", DefaultPerUser), 0, 10_000);
-    public static int Total(IConfiguration c) => Math.Clamp(c.GetValue("Assistant:DailyRequestsTotal", DefaultTotal), 0, 1_000_000);
-    public static int GuestTotal(IConfiguration c) => Math.Clamp(c.GetValue("Assistant:DailyGuestRequestsTotal", DefaultGuestTotal), 0, 1_000_000);
-    public static int GuestPerIp(IConfiguration c) => Math.Clamp(c.GetValue("Assistant:DailyGuestRequestsPerIp", DefaultGuestPerIp), 0, 10_000);
+    // SYS-SETTINGS-01: các con số đọc từ IRuntimeSettings (IT_ADMIN đặt → khóa cấu hình cũ → mặc định).
+    public static int PerUser(IRuntimeSettings s) => s.Get(SettingKeys.AiDailyPerUser);
+    public static int Total(IRuntimeSettings s) => s.Get(SettingKeys.AiDailyTotal);
+    public static int GuestTotal(IRuntimeSettings s) => s.Get(SettingKeys.AiGuestDailyTotal);
+    public static int GuestPerIp(IRuntimeSettings s) => s.Get(SettingKeys.AiGuestDailyPerIp);
     public const int DefaultCitizenAssistPerUser = 3;
-    public static int CitizenAssistPerUser(IConfiguration c) => Math.Clamp(c.GetValue("Assistant:DailyCitizenAssistPerUser", DefaultCitizenAssistPerUser), 0, 1_000);
+    public static int CitizenAssistPerUser(IRuntimeSettings s) => s.Get(SettingKeys.AiCitizenAssistPerUser);
     /// <summary>Hạn mức riêng mỗi người/ngày của thao tác; null = dùng lượt chung DailyRequestsPerUser. 0 = không giới hạn.</summary>
     public const int DefaultFormLineAssistPerUser = 20;
-    public static int FormLineAssistPerUser(IConfiguration c) => Math.Clamp(c.GetValue("Assistant:DailyFormLineAssistPerUser", DefaultFormLineAssistPerUser), 0, 1_000);
-    public static int? OwnLimit(string operation, IConfiguration c) => operation switch
+    public static int FormLineAssistPerUser(IRuntimeSettings s) => s.Get(SettingKeys.AiFormLineAssistPerUser);
+    public static int? OwnLimit(string operation, IRuntimeSettings c) => operation switch
     {
         AiOperations.CitizenAssist => CitizenAssistPerUser(c),
         AiOperations.FormLineAssist => FormLineAssistPerUser(c),
         _ => null
     };
     public static string FeatureName(string operation) => operation == AiOperations.FormLineAssist ? "AI hỗ trợ điền tờ khai" : "AI hỗ trợ rà soát hồ sơ";
-    public static int MaxOutputTokens(IConfiguration c) => Math.Clamp(c.GetValue("Gemini:MaxOutputTokens", DefaultMaxOutputTokens), 256, 8192);
+    public static int MaxOutputTokens(IRuntimeSettings s) => s.Get(SettingKeys.AiMaxOutputTokens);
 
     private bool Configured => !string.IsNullOrWhiteSpace(config.GetConnectionString("AiOcrDatabase"));
     private Guid? Caller => Guid.TryParse(http.HttpContext?.User.FindFirst("sub")?.Value, out var id) ? id : null;
@@ -54,9 +56,9 @@ public sealed class AiUsageService(DbContextOptions<ChatDbContext> options, ICon
     {
         // Without the AIOCR database there is nowhere to count; chat already requires it, CCCD/verify then run unlimited.
         if (!Configured || !AiOperations.Limited.Contains(operation)) return;
-        var own = OwnLimit(operation, config);
-        var perUser = own ?? PerUser(config); var total = Total(config);
-        var guest = IsGuest; var guestTotal = guest ? GuestTotal(config) : 0; var guestPerIp = guest ? GuestPerIp(config) : 0;
+        var own = OwnLimit(operation, settings);
+        var perUser = own ?? PerUser(settings); var total = Total(settings);
+        var guest = IsGuest; var guestTotal = guest ? GuestTotal(settings) : 0; var guestPerIp = guest ? GuestPerIp(settings) : 0;
         if (perUser == 0 && total == 0 && guestTotal == 0 && guestPerIp == 0) return;
         var since = TodayStartUtc(); var user = Caller;
         await using var db = Open();
@@ -139,9 +141,9 @@ public sealed class AiUsageService(DbContextOptions<ChatDbContext> options, ICon
             .CountAsync(x => x.CreatedAt >= since && x.Outcome != AiOutcomes.Rejected && AiOperations.Limited.Contains(x.Operation), ct);
         var guestUsed = await db.AiRequestLogs.AsNoTracking().CountAsync(x => x.CreatedAt >= since && x.UserId == null
             && x.Outcome != AiOutcomes.Rejected && AiOperations.Limited.Contains(x.Operation), ct);
-        return new(from, to, PerUser(config), Total(config), MaxOutputTokens(config), used, rows
+        return new(from, to, PerUser(settings), Total(settings), MaxOutputTokens(settings), used, rows
             .Select(r => new AiUsageDay(DateOnly.FromDateTime(r.Day), r.Operation, r.Success, r.Failed, r.Rejected, r.Prompt, r.Output, r.Total))
-            .OrderBy(x => x.Date).ThenBy(x => x.Operation).ToList(), GuestTotal(config), GuestPerIp(config), guestUsed, CitizenAssistPerUser(config), FormLineAssistPerUser(config));
+            .OrderBy(x => x.Date).ThenBy(x => x.Operation).ToList(), GuestTotal(settings), GuestPerIp(settings), guestUsed, CitizenAssistPerUser(settings), FormLineAssistPerUser(settings));
     }
 
     private static string Clip(string value, int max) => value.Length <= max ? value : value[..max];

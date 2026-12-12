@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using WardMate.Services.AIOCR.Application;
@@ -35,7 +36,8 @@ public sealed class KnowledgeController(IKnowledgeBase knowledge, IAiUsage usage
     public async Task<IActionResult> CreatePdf([FromForm] KnowledgePdfUpload input, CancellationToken ct)
     {
         if (input.File is null || input.File.Length <= 0) throw new AiFailure(400, "knowledge.validation", "Cần file PDF.");
-        if (input.File.Length > KnowledgePdfReader.MaxBytes) throw new AiFailure(413, "knowledge.pdf_too_large", "PDF tối đa 10 MiB.");
+        var maxMb = HttpContext.RequestServices.GetRequiredService<IRuntimeSettings>().Get(SettingKeys.AiKnowledgePdfMaxMb); // SYS-SETTINGS-01
+        if (input.File.Length > maxMb * 1024L * 1024) throw new AiFailure(413, "knowledge.pdf_too_large", $"PDF tối đa {maxMb} MiB.");
         await using var stream = input.File.OpenReadStream();
         var doc = await knowledge.CreatePdf(Actor, new(input.Title, input.ProcedureId, input.File.FileName), stream, ct);
         return Created($"/api/v1/ai/knowledge/documents/{doc.Id}", doc);

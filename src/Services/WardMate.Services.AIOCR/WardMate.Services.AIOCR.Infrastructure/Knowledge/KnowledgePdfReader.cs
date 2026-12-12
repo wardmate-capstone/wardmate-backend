@@ -8,7 +8,8 @@ namespace WardMate.Services.AIOCR.Infrastructure.Knowledge;
 // Reads the embedded text layer only. Scanned (image-only) PDFs are rejected instead of silently indexed empty.
 public sealed class KnowledgePdfReader : IKnowledgePdfReader
 {
-    public const int MaxBytes = 10 * 1024 * 1024;
+    // Trần cứng (bằng Max của ai.knowledgePdfMaxMb); giới hạn thực tế IT_ADMIN đặt được kiểm ở KnowledgeController.
+    public const int MaxBytes = 20 * 1024 * 1024;
     private const int MaxPages = 100;
 
     public async Task<PdfTextResult> Read(Stream pdf, CancellationToken ct)
@@ -18,7 +19,7 @@ public sealed class KnowledgePdfReader : IKnowledgePdfReader
         int read;
         while ((read = await pdf.ReadAsync(chunk, ct)) > 0)
         {
-            if (buffer.Length + read > MaxBytes) throw new AiFailure(413, "knowledge.pdf_too_large", "PDF tối đa 10 MiB.");
+            if (buffer.Length + read > MaxBytes) throw new AiFailure(413, "knowledge.pdf_too_large", "PDF vượt dung lượng tối đa 20 MiB.");
             await buffer.WriteAsync(chunk.AsMemory(0, read), ct);
         }
         var bytes = buffer.ToArray();

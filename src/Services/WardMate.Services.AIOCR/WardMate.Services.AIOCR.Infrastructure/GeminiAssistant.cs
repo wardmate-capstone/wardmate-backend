@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using System.Globalization;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -9,9 +10,10 @@ using WardMate.Services.AIOCR.Domain;
 
 namespace WardMate.Services.AIOCR.Infrastructure;
 
-public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiUsage usage, ILogger<GeminiAssistant>? logger = null) : ICccdExtractionService, IDocumentPreValidationService, IAssistantModel, IDossierReviewer, ICitizenDossierReviewer, IFormLineAssistant
+public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiUsage usage, ILogger<GeminiAssistant>? logger = null, IRuntimeSettings? runtime = null) : ICccdExtractionService, IDocumentPreValidationService, IAssistantModel, IDossierReviewer, ICitizenDossierReviewer, IFormLineAssistant
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private readonly IRuntimeSettings settings = runtime ?? new RuntimeSettingsStore(config);
 
     // AI-TIMEOUT-01: ngưỡng trong < ngưỡng ngoài để BE trả 504 ai.timeout rõ ràng trước khi bị cắt:
     // deadline Gemini 150s < HttpClient 160s < YARP ai-ocr 170s < FE 180s < ingress ACA ~240s.
@@ -31,11 +33,12 @@ public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiU
         ReviewOperations.Contains(operation) && config["Gemini:ReviewModel"] is { Length: > 0 } review ? review : config["Gemini:Model"];
 
     /// <summary>`Gemini:ReviewTemperature` (mặc định 0.2, kẹp 0–2; âm = không gửi) cho rà soát; chat/form-line giữ mặc định của Gemini.</summary>
-    public static double? TemperatureFor(string operation, IConfiguration config)
+    public static double? TemperatureFor(string operation, IConfiguration config) => TemperatureFor(operation, new RuntimeSettingsStore(config));
+    public static double? TemperatureFor(string operation, IRuntimeSettings s)
     {
         if (!ReviewOperations.Contains(operation)) return null;
-        var value = config.GetValue("Gemini:ReviewTemperature", DefaultReviewTemperature);
-        return value < 0 ? null : Math.Min(value, 2);
+        var percent = s.Get(SettingKeys.AiReviewTemperature); // SYS-SETTINGS-01: phần trăm, -1 = không gửi.
+        return percent < 0 ? null : percent / 100.0;
     }
 
     public static async Task<byte[]> ReadBounded(Stream stream, CancellationToken ct)
@@ -225,8 +228,8 @@ public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiU
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
             request.Headers.Add("x-goog-api-key", key);
-            var generation = new Dictionary<string, object> { ["maxOutputTokens"] = AiUsageService.MaxOutputTokens(config) };
-            if (TemperatureFor(operation, config) is double temperature) generation["temperature"] = temperature;
+            var generation = new Dictionary<string, object> { ["maxOutputTokens"] = AiUsageService.MaxOutputTokens(settings) };
+            if (TemperatureFor(operation, settings) is double temperature) generation["temperature"] = temperature;
             if (schema is not null) { generation["responseMimeType"] = "application/json"; generation["responseJsonSchema"] = schema; }
             request.Content = JsonContent.Create(new { systemInstruction = new { parts = new[] { new { text = instruction } } }, contents, generationConfig = generation });
             var response = await http.SendAsync(request, callCt);

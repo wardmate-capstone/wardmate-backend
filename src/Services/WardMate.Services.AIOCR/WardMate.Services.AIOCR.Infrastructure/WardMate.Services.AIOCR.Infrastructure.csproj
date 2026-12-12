@@ -15,5 +15,6 @@
   </ItemGroup>
   <ItemGroup><ProjectReference Include="../../../BuildingBlocks/WardMate.Auditing/WardMate.Auditing.csproj" /></ItemGroup>
   <ItemGroup><InternalsVisibleTo Include="WardMate.UnitTests" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../../../BuildingBlocks/WardMate.RuntimeSettings/WardMate.RuntimeSettings.csproj" /></ItemGroup>
 </Project>
 
