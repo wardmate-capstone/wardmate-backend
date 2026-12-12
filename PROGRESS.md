@@ -6528,3 +6528,36 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
   - `build: copy runtime settings library in service images`
   - `test: cover runtime settings`
   - `docs: document admin system settings`
+
+## DEPLOY-1212 — SYS-SETTINGS-1212 lên Azure (5 dịch vụ) — 2026-12-12 (UTC+07)
+
+- **Git:** chủ dự án duyệt "Push và deploy".
+  - 22 commit (13 feat, 2 build, 2 test, 5 docs), rebase lên 15 commit mới của `origin/kha` (LEAVE-QUOTA-1211). `docs/system-constraints.md` xung đột; giữ cả hai, SYS-SETTINGS-01 đặt trước mục hạn mức nghỉ.
+  - Không commit Dockerfile Analytics/Workflow/ProcedureCatalog vì chỉ khác ký tự xuống dòng.
+  - Build Release `-warnaserror -m:1` 0/0, `dotnet test` 402/402. Push `kha` `f92b53e..3e31891` (không force).
+- **Kiểm trước deploy (chỉ đọc):**
+  - Bảng `analytics.system_settings` có sẵn; AnalyticsSystem đã có `SystemAdministration__Enabled=true`.
+  - Migration Workflow mới nhất `20261211154622_AddLeaveQuotasAndHolidayLoginNotices` đã chạy trên DB.
+- **Image (local, clone sạch `kha` @ `3e31891` tại `E:\wm-1212`, `core.longpaths=true`), tag `syssettings-20261212-01`:**
+
+  | Dịch vụ | Digest mới | Rollback (image cũ) |
+  |---|---|---|
+  | wardmate-analytics-system | `sha256:8ec6bba418d4d858db9916c951849a4d382f1b79250051e7efae4b7218d7ed4d` | `sha256:2f300f9c6cf5c4b353ced66229f8dc48ddce403af7f37279e9c60f1e9f2f32b5` |
+  | wardmate-aiocr | `sha256:8ef032c3b5a5c656482ed0b82171f59bc84994ee3507e37a2de34082e59cbd85` | `sha256:aa2c251b35e1114ae2c0738f710f46417cf6e6c858ca936043f2dd4a97e29f55` |
+  | wardmate-application-workflow | `sha256:54b1ac8eedb8e7afaa1bdbd1e4a621f312a4693bf2a6c6a13df0b5561beee439` | `sha256:bf36b7fa3732111bf20d27b6d1b07ff341492bad25cdd373d66bc4910f11d98c` |
+  | wardmate-documentform | `sha256:e7a5f7c6b6b22b9281856800598dc23af51555cf73f419d573a60249031a9bf8` | `sha256:fa13794101d8a8c89fe3037e26f08859ca802b4d2471181c60908d9555bf3e6b` |
+  | wardmate-iam | `sha256:b4ef63b700841a7461cae0205c04b4b661791859600bf20fb2dadce6478865fc` | `sha256:3100be1d00fce9031af1ad14952eda14da76576bcd5b479181dd8395f92aa866` |
+
+- **Trên Azure Cloud Shell, từng dịch vụ một:**
+  - AnalyticsSystem chỉ đổi image.
+  - AIOCR, Workflow, DocumentForm, IAM:
+    - Thêm secret `analytics-service-key`, cùng giá trị với `Analytics__ServiceKey` của AnalyticsSystem. Giá trị chép qua biến shell, không in; dài 49 byte.
+    - Đặt `Analytics__ServiceKey=secretref:analytics-service-key` và `RuntimeSettings__BaseUrl=https://wardmate-analytics-system.bravetree-f6485744.japaneast.azurecontainerapps.io/`, đổi image cùng lúc.
+    - Workflow trước đó có `Analytics__ServiceKey` dạng giá trị thường, trùng khóa; nay chuyển sang secretref.
+  - Mỗi dịch vụ `Succeeded`/`Running`, `/health/ready` 200; cả 8 app min 1.
+- **Kiểm sau deploy:**
+  - Gateway `/health` 200; `GET /api/v1/system/settings` không token qua Gateway → 401.
+  - `GET /internal/v1/system/settings` không `X-Analytics-Key` → 401, có khóa → 200.
+  - Chỉ có 1 giá trị Admin đặt từ trước: `analytics.lookbackDays=7`. Các khóa khác dùng mặc định như cũ, nên hành vi không đổi.
+- **Chưa kiểm:** chưa gọi bằng tài khoản IT_ADMIN (danh mục ~33 khóa, PUT/reset). Chưa thấy dịch vụ nhận giá trị mới sau 30 giây. FE theo `docs/fe-handoff-2026-12-12-admin-settings.md`.
+- **Hoàn tác cấu hình nếu cần:** `az containerapp update -n <app> --remove-env-vars RuntimeSettings__BaseUrl` (dịch vụ quay về cấu hình cũ) và đưa image về digest rollback ở bảng trên. Thư mục tạm `E:\wm-1212` chưa xóa.
