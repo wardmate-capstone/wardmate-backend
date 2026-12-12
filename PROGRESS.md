@@ -6499,3 +6499,32 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
   - AIOCR `/health/ready` 200; Gateway `/health` 200; `POST /api/v1/ai-ocr/applications/{guid}/dossier-assist` không token → 401.
 - **Cấu hình:** không đặt gì. Dùng mặc định `Gemini:ReviewTemperature=0.2`; `Gemini:ReviewModel` rỗng nên dùng `Gemini:Model` = `gemini-3.5-flash-lite`. Không migration/SQL.
 - **Chưa kiểm:** chưa gọi có token, chưa gọi Gemini thật. FE nghiệm thu: chạy 5 lần trên hồ sơ HS-20261210-00000114. Thư mục tạm `E:\wm-1211`, `E:\wm-1211c` chưa xóa.
+
+## DOCS-FE-1212 — Handoff FE cho bản sửa rà soát hồ sơ — 2026-12-12 (UTC+07)
+
+- **File mới:** `docs/fe-handoff-2026-12-12-dossier-review-fix.md`. Nội dung: không đổi hợp đồng JSON; bảng đối chiếu đề xuất FE và việc BE đã làm; kiểm tra cứng AI-DOSSIER-GUARD-01 (khi nào áp dụng, kết quả cán bộ/người dân, những gì chưa chặn được); việc FE; kiểm thử chấp nhận 5 lần trên `HS-20261210-00000114`, ghi rõ điểm nào BE bảo đảm và điểm nào còn do AI.
+- **Trạng thái deploy:** theo báo cáo phiên Deploy: `kha`/`main`/`deploy` ở `f8da62d`, AIOCR image `dossierfix-20261211-01`. Phiên này không tự kiểm lại Azure.
+- **Kiểm tra:** chỉ sửa tài liệu, không build/test.
+- **Commit gợi ý:** `docs: add FE handoff for dossier review fix`
+
+## SYS-SETTINGS-1212 — Admin toàn quyền các con số hệ thống — 2026-12-12 (UTC+07)
+
+- **Yêu cầu:** chủ dự án: "Admin toàn quyền hệ thống… mọi con số ở trong Hệ thống đều có thể được Admin chỉnh sửa". Đã chốt: nhóm AI/hạn mức, tiền kiểm/giờ làm, tệp/đăng nhập/hệ thống (không gồm ca trực); người sửa là `IT_ADMIN`; đổi hạn tiền kiểm chỉ áp dụng hồ sơ mới.
+- **Thiết kế:** thư viện mới `WardMate.RuntimeSettings` (danh mục 33 khóa có nhãn, đơn vị, Min/Max, mặc định, khóa cấu hình cũ; `IRuntimeSettings`; poller đọc AnalyticsSystem mỗi 30 giây). Lưu ở bảng `system_settings` sẵn có của AnalyticsSystem; không migration.
+- **API:** `GET /api/v1/system/settings` trả toàn danh mục + metadata (trường mới thêm cuối, tương thích); `PUT /api/v1/system/settings/{key}` kiểm theo từng khóa; mới `POST /api/v1/system/settings/{key}/reset`; nội bộ `GET /internal/v1/system/settings` (`X-Analytics-Key`). Lỗi: 400 `system.invalid_setting`, 404 `system.setting_not_found`, 409 `system.setting_conflict`, 503 `system.administration_disabled`.
+- **Dịch vụ đọc giá trị:** AIOCR (hạn mức AI, khách, token, nhiệt độ, RAG, PDF kiến thức), ApplicationWorkflow (hạn tiền kiểm, giờ/ngày làm, tạm dừng; tệp đơn nghỉ), DocumentForm (dung lượng giấy tờ/DOCX, giới hạn mẫu/QR công khai), IAM (đăng nhập sai, giới hạn IP, thời hạn token, ảnh đại diện, giữ nhật ký bảo mật), AnalyticsSystem (lookback, chu kỳ/giữ sức khỏe, giữ sao lưu).
+- **File mới:** `src/BuildingBlocks/WardMate.RuntimeSettings/{WardMate.RuntimeSettings.csproj,SettingCatalog.cs,RuntimeSettings.cs}`; `src/Services/WardMate.Services.AnalyticsSystem/WardMate.Services.AnalyticsSystem.API/Controllers/RuntimeSettingsController.cs`; `.../AnalyticsSystem.Infrastructure/LocalRuntimeSettingsRefresher.cs`; `.../ApplicationWorkflow.Application/ReviewDeadlineSettings.cs`; `.../DocumentForm.Application/Services/UploadLimits.cs`; `tests/WardMate.UnitTests/SharedKernel/RuntimeSettingsTests.cs`; `docs/fe-handoff-2026-12-12-admin-settings.md`.
+- **File sửa:** `WardMate.sln`; csproj của AnalyticsSystem.Infrastructure, AIOCR.Infrastructure, ApplicationWorkflow.Application, DocumentForm.Application, IAM.Application; Dockerfile DocumentForm, IAM, AIOCR (COPY thư viện mới; Analytics/Workflow đã `COPY . .`); AnalyticsSystem (`Application/SystemAdministration.cs`, `Infrastructure/SystemAdministration.cs`, `AnalyticsRegistration.cs`, `AnalyticsAggregationJob.cs`, `SystemHealth.cs`, `SystemBackupWorker.cs`, `BusinessAuditStore.cs`, `API/Controllers/SystemAdministrationController.cs`); AIOCR (`AiUsageService.cs`, `GeminiAssistant.cs`, `Knowledge/KnowledgeSettings.cs`, `Knowledge/KnowledgePdfReader.cs`, `API/AssistantRegistration.cs`, `API/Controllers/KnowledgeController.cs`); Workflow (`API/Program.cs`, `API/Controllers/LeaveDraftsController.cs`, `Infrastructure/LeaveDraftService.cs`); DocumentForm (`API/Program.cs`, `Application/Services/DocxUpload.cs`, `Application/Commands/UploadSupportingDocumentCommand.cs`); IAM (`API/Program.cs`, `API/Controllers/AvatarsController.cs`, `Application/Profiles/AvatarRequests.cs`, `Infrastructure/DependencyInjection.cs`, `Infrastructure/Security/{LoginThrottle,JwtTokenService,AccountSecurityCleanupWorker}.cs`); test `Aiocr/CitizenAssistTests.cs`, `Aiocr/FormLineAssistTests.cs`; `docs/api-guide.md`, `docs/system-constraints.md`, `docs/CLAUDE_HANDOFF.md`.
+- **Kiểm tra local:** build Release `-warnaserror` 0 lỗi, 0 cảnh báo; `dotnet test` 399/399 (thêm 6 ca `RuntimeSettingsTests`: danh mục hợp lệ, thứ tự Admin → cấu hình cũ → mặc định + quy đổi thập phân/bool + kẹp, kiểm khoảng và giờ bắt đầu < kết thúc, poller gửi khóa dịch vụ và nạp giá trị, chính sách hạn tiền kiểm mới + giữ cấu hình khi lệch, các dịch vụ đọc hạn mức/dung lượng/khóa đăng nhập từ giá trị Admin). Chưa chạy với Postgres/HTTP thật.
+- **Cấu hình khi deploy (5 dịch vụ):** AnalyticsSystem cần `SystemAdministration__Enabled=true` (bảng đã có từ migration trước — Deploy xác nhận) và `Analytics__ServiceKey`. AIOCR, ApplicationWorkflow, DocumentForm, IAM cần `RuntimeSettings__BaseUrl` = địa chỉ nội bộ AnalyticsSystem và `Analytics__ServiceKey` (cùng giá trị). Thiếu thì dịch vụ vẫn chạy với cấu hình cũ/mặc định. Không migration.
+- **Còn lại:** FE làm màn theo handoff; Deploy 5 image; ca trực chưa đưa vào danh mục (chủ dự án không chọn).
+- **Commit gợi ý:**
+  - `feat(shared): add runtime settings catalog and client`
+  - `feat(analytics): let IT_ADMIN edit all catalog settings with reset and internal feed`
+  - `feat(aiocr): read AI quotas and limits from runtime settings`
+  - `feat(workflow): read review deadline and leave file limit from runtime settings`
+  - `feat(document-form): read upload and public rate limits from runtime settings`
+  - `feat(iam): read login, token, avatar and retention limits from runtime settings`
+  - `build: copy runtime settings library in service images`
+  - `test: cover runtime settings`
+  - `docs: document admin system settings`
