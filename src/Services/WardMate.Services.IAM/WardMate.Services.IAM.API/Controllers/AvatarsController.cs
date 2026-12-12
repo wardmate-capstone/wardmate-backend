@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -22,7 +23,7 @@ public sealed class AvatarsController(ISender sender) : ControllerBase
     {
         if (file is null || file.Length == 0)
             return Result(AvatarErrors.Empty);
-        if (file.Length > AvatarRules.MaxUploadBytes)
+        if (file.Length > AvatarRules.Limit(HttpContext.RequestServices.GetRequiredService<IRuntimeSettings>()))
             return Result(AvatarErrors.TooLarge);
         using var buffer = new MemoryStream((int)file.Length);
         await file.CopyToAsync(buffer, ct);

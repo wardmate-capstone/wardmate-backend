@@ -30,9 +30,11 @@ try
             CallerIp.Of(context), _ => new FixedWindowRateLimiterOptions
             { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
         // IAM-01a: lớp phụ theo IP cho đăng nhập; lớp chính là khóa theo tài khoản trong LoginHandler.
+        // SYS-SETTINGS-01: giới hạn nằm trong khóa phân vùng nên IT_ADMIN đổi là có hiệu lực ngay.
         o.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter(
-            CallerIp.Of(context), _ => new FixedWindowRateLimiterOptions
-            { PermitLimit = Math.Clamp(builder.Configuration.GetValue("Login:MaxRequestsPerMinutePerIp", 30), 5, 1000),
+            context.RequestServices.GetRequiredService<WardMate.RuntimeSettings.IRuntimeSettings>().Get(WardMate.RuntimeSettings.SettingKeys.LoginPerMinutePerIp) + "|" + CallerIp.Of(context),
+            key => new FixedWindowRateLimiterOptions
+            { PermitLimit = int.Parse(key[..key.IndexOf('|')]),
               Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
         o.OnRejected = async (context, ct) =>
         {

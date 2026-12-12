@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using WardMate.Auditing;
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -15,6 +16,7 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddIamInfrastructure(this IServiceCollection services, IConfiguration config)
     {
+        services.AddRuntimeSettings(config); // SYS-SETTINGS-01
         services.AddSourceAudit<IamDbContext>(config, "iam");
         services.AddDbContext<IamDbContext>((sp, options) => options.AddInterceptors(sp.GetRequiredService<AuditConnectionInterceptor>()).UseNpgsql(
             config.GetConnectionString("Database") ?? throw new InvalidOperationException("ConnectionStrings:Database is required."))

@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Cryptography;
 using System.Text;
@@ -9,13 +10,13 @@ using WardMate.Services.IAM.Domain.Entities;
 
 namespace WardMate.Services.IAM.Infrastructure.Security;
 
-public sealed class JwtTokenService(IOptions<JwtOptions> options, TimeProvider clock) : ITokenService
+public sealed class JwtTokenService(IOptions<JwtOptions> options, TimeProvider clock, IRuntimeSettings? runtime = null) : ITokenService
 {
     public AccessToken CreateAccessToken(User user)
     {
         var settings = options.Value;
         var now = clock.GetUtcNow().UtcDateTime;
-        var expires = now.AddMinutes(settings.AccessTokenMinutes);
+        var expires = now.AddMinutes(runtime?.Get(SettingKeys.AuthAccessTokenMinutes) ?? settings.AccessTokenMinutes); // SYS-SETTINGS-01
         var dto = CurrentUserDto.From(user);
         var payload = new JwtPayload(settings.Issuer, settings.Audience, null, now, expires, now)
         {
@@ -33,7 +34,7 @@ public sealed class JwtTokenService(IOptions<JwtOptions> options, TimeProvider c
     public NewRefreshToken CreateRefreshToken()
     {
         var value = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
-        return new(value, HashRefreshToken(value), clock.GetUtcNow().UtcDateTime.AddDays(options.Value.RefreshTokenDays));
+        return new(value, HashRefreshToken(value), clock.GetUtcNow().UtcDateTime.AddDays(runtime?.Get(SettingKeys.AuthRefreshTokenDays) ?? options.Value.RefreshTokenDays));
     }
     public string HashRefreshToken(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
     public Guid? ValidateAccessTokenForRefresh(string token)

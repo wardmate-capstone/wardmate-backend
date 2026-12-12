@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using System.Security.Cryptography;
 using MediatR;
 using WardMate.Imaging;
@@ -27,7 +28,10 @@ public interface IAvatarStore
 
 public static class AvatarRules
 {
-    public const int MaxUploadBytes = 10 * 1024 * 1024;
+    // Trần cứng cho giới hạn request (bằng Max của file.avatarMaxMb); giới hạn thực tế là Limit(IT_ADMIN đặt, mặc định 10 MB).
+    public const int MaxUploadBytes = 20 * 1024 * 1024;
+    public static long Limit(IRuntimeSettings? settings) =>
+        settings is null ? 10 * 1024 * 1024 : Math.Min(MaxUploadBytes, settings.Get(SettingKeys.FileAvatarMaxMb) * 1024L * 1024);
     public const int Edge = 512;
     public const int Quality = 85;
 
@@ -44,12 +48,12 @@ public static class AvatarRules
 public static class AvatarErrors
 {
     public static readonly Error Empty = new("iam.avatar_empty", "Chưa chọn ảnh.", ErrorKind.BadRequest);
-    public static readonly Error TooLarge = new("iam.avatar_too_large", "Ảnh tối đa 10 MB.", ErrorKind.BadRequest);
+    public static readonly Error TooLarge = new("iam.avatar_too_large", "Ảnh vượt dung lượng tối đa cho phép.", ErrorKind.BadRequest);
     public static readonly Error NotFound = new("iam.avatar_not_found", "Người dùng chưa có ảnh đại diện.", ErrorKind.NotFound);
     public static Error Invalid(string code, string message) => new(code, message, ErrorKind.BadRequest);
 }
 
-public sealed class AvatarHandlers(IAvatarStore store, IImageProcessor images, TimeProvider clock) :
+public sealed class AvatarHandlers(IAvatarStore store, IImageProcessor images, TimeProvider clock, IRuntimeSettings? settings = null) :
     IRequestHandler<SetAvatarCommand, Result<AvatarDto>>,
     IRequestHandler<DeleteAvatarCommand, Result<bool>>,
     IRequestHandler<GetAvatarQuery, Result<AvatarFile>>
@@ -57,7 +61,7 @@ public sealed class AvatarHandlers(IAvatarStore store, IImageProcessor images, T
     public async Task<Result<AvatarDto>> Handle(SetAvatarCommand request, CancellationToken ct)
     {
         if (request.Content.Length == 0) return Result<AvatarDto>.Failure(AvatarErrors.Empty);
-        if (request.Content.Length > AvatarRules.MaxUploadBytes) return Result<AvatarDto>.Failure(AvatarErrors.TooLarge);
+        if (request.Content.Length > AvatarRules.Limit(settings)) return Result<AvatarDto>.Failure(AvatarErrors.TooLarge);
         var user = await store.FindUser(request.UserId, ct);
         if (user is null) return Result<AvatarDto>.Failure(ProfileErrors.UserNotFound);
         ProcessedImage image;

@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -17,16 +18,17 @@ public sealed class LoginThrottle : ILoginThrottle
     private readonly ConcurrentDictionary<string, Entry> entries = new(StringComparer.Ordinal);
     private readonly TimeProvider clock;
     private readonly ILogger<LoginThrottle> logger;
-    private readonly int maxFailures;
-    private readonly TimeSpan window;
+    private readonly IRuntimeSettings settings;
+    // SYS-SETTINGS-01: đọc mỗi lần dùng, đổi giá trị có hiệu lực ngay.
+    private int maxFailures => settings.Get(SettingKeys.LoginMaxFailures);
+    private TimeSpan window => TimeSpan.FromMinutes(settings.Get(SettingKeys.LoginWindowMinutes));
     private int pruning;
 
-    public LoginThrottle(IConfiguration config, TimeProvider clock, ILogger<LoginThrottle> logger)
+    public LoginThrottle(IConfiguration config, TimeProvider clock, ILogger<LoginThrottle> logger, IRuntimeSettings? runtime = null)
     {
         this.clock = clock;
         this.logger = logger;
-        maxFailures = Math.Clamp(config.GetValue("Login:MaxFailures", 10), 3, 100);
-        window = TimeSpan.FromMinutes(Math.Clamp(config.GetValue("Login:WindowMinutes", 15), 1, 1440));
+        settings = runtime ?? new RuntimeSettingsStore(config);
     }
 
     public TimeSpan? Blocked(string key)

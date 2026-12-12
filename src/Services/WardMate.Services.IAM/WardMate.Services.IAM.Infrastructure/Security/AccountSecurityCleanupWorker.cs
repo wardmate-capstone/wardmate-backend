@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -5,7 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using WardMate.Services.IAM.Infrastructure.Persistence;
 namespace WardMate.Services.IAM.Infrastructure.Security;
-public sealed class AccountSecurityCleanupWorker(IServiceScopeFactory scopes, IConfiguration config, TimeProvider clock, ILogger<AccountSecurityCleanupWorker> logger) : BackgroundService
+public sealed class AccountSecurityCleanupWorker(IServiceScopeFactory scopes, TimeProvider clock, ILogger<AccountSecurityCleanupWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -14,7 +15,7 @@ public sealed class AccountSecurityCleanupWorker(IServiceScopeFactory scopes, IC
             try
             {
                 using var scope = scopes.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<IamDbContext>();
-                var cutoff = clock.GetUtcNow().UtcDateTime.AddDays(-Math.Clamp(config.GetValue("AccountSecurity:RetentionDays", 30), 2, 365));
+                var cutoff = clock.GetUtcNow().UtcDateTime.AddDays(-scope.ServiceProvider.GetRequiredService<IRuntimeSettings>().Get(SettingKeys.AccountSecurityRetentionDays));
                 // Bounded batches; retain at least 48 hours so rolling OTP quotas cannot be reset by cleanup.
                 var otpIds = await db.UserOtps.Where(x => x.ExpiresAtUtc < cutoff).OrderBy(x => x.ExpiresAtUtc).Select(x => x.Id).Take(1000).ToArrayAsync(ct);
                 await db.UserOtps.Where(x => otpIds.Contains(x.Id)).ExecuteDeleteAsync(ct);
