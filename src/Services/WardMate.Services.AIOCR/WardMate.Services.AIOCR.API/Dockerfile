@@ -4,6 +4,7 @@ COPY Directory.Build.props ./
 COPY src/BuildingBlocks/WardMate.Auditing/ src/BuildingBlocks/WardMate.Auditing/
 COPY src/Services/WardMate.Services.AIOCR/ src/Services/WardMate.Services.AIOCR/
 COPY src/BuildingBlocks/WardMate.SharedKernel/ src/BuildingBlocks/WardMate.SharedKernel/
+COPY src/BuildingBlocks/WardMate.RuntimeSettings/ src/BuildingBlocks/WardMate.RuntimeSettings/
 RUN dotnet publish src/Services/WardMate.Services.AIOCR/WardMate.Services.AIOCR.API/WardMate.Services.AIOCR.API.csproj -c Release -o /app/publish /p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0

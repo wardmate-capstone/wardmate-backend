@@ -29,6 +29,7 @@ COPY ["src/BuildingBlocks/WardMate.SharedKernel/WardMate.SharedKernel.csproj", "
 COPY ["src/BuildingBlocks/WardMate.Imaging/WardMate.Imaging.csproj", "src/BuildingBlocks/WardMate.Imaging/"]
 
 COPY ["src/BuildingBlocks/WardMate.Auditing/WardMate.Auditing.csproj", "src/BuildingBlocks/WardMate.Auditing/"]
+COPY ["src/BuildingBlocks/WardMate.RuntimeSettings/WardMate.RuntimeSettings.csproj", "src/BuildingBlocks/WardMate.RuntimeSettings/"]
 RUN dotnet restore "src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.API/WardMate.Services.DocumentForm.API.csproj" \
     --runtime linux-musl-x64
 

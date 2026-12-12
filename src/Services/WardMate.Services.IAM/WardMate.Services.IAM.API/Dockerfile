@@ -13,6 +13,7 @@ COPY ["src/Services/WardMate.Services.IAM/WardMate.Services.IAM.Infrastructure/W
 COPY ["src/BuildingBlocks/WardMate.SharedKernel/WardMate.SharedKernel.csproj", "src/BuildingBlocks/WardMate.SharedKernel/"]
 COPY ["src/BuildingBlocks/WardMate.Imaging/WardMate.Imaging.csproj", "src/BuildingBlocks/WardMate.Imaging/"]
 COPY ["src/BuildingBlocks/WardMate.Auditing/WardMate.Auditing.csproj", "src/BuildingBlocks/WardMate.Auditing/"]
+COPY ["src/BuildingBlocks/WardMate.RuntimeSettings/WardMate.RuntimeSettings.csproj", "src/BuildingBlocks/WardMate.RuntimeSettings/"]
 RUN dotnet restore "src/Services/WardMate.Services.IAM/WardMate.Services.IAM.API/WardMate.Services.IAM.API.csproj"
 COPY . .
 WORKDIR "/src/src/Services/WardMate.Services.IAM/WardMate.Services.IAM.API"
