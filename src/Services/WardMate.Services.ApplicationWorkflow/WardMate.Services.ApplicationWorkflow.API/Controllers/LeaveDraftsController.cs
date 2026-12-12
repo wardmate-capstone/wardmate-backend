@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using Azure;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -16,7 +17,8 @@ public sealed class LeaveDraftsController(ILeaveDrafts drafts,IConfiguration con
         if(string.IsNullOrWhiteSpace(Actor.WardCode)) return Forbid();
         var tpl = await drafts.Template(Actor, ct);
         var settings=LeaveTemplateSettings.Read(config,Actor.WardCode);
-        return Ok(new {wordRequired=settings.WordRequired,templateConfigured=tpl.Value!=null,maxDocxBytes=LeaveDraftService.MaxBytes});
+        var leaveLimit=Math.Min(LeaveDraftService.MaxBytes, HttpContext.RequestServices.GetRequiredService<IRuntimeSettings>().Get(SettingKeys.FileLeaveAttachmentMaxMb)*1024L*1024); // SYS-SETTINGS-01
+        return Ok(new {wordRequired=settings.WordRequired,templateConfigured=tpl.Value!=null,maxDocxBytes=leaveLimit});
     }
     private async Task<IActionResult> Execute<T>(Func<Task<WorkflowResult<T>>> action)
     {
@@ -48,7 +50,7 @@ public sealed class LeaveDraftsController(ILeaveDrafts drafts,IConfiguration con
     [HttpGet("leave-templates"), Authorize(Policy="workflow.staffing.manage")]
     [ProducesResponseType(typeof(WardLeaveTemplateView[]),200)]
     public async Task<IActionResult> ListTemplates(CancellationToken ct)=>Respond(await drafts.ListTemplates(Actor, ct));
-    [HttpPost("leave-templates"), Authorize(Policy="workflow.staffing.manage"),Consumes("multipart/form-data"),RequestSizeLimit(11*1024*1024)]
+    [HttpPost("leave-templates"), Authorize(Policy="workflow.staffing.manage"),Consumes("multipart/form-data"),RequestSizeLimit(21*1024*1024)]
     [ProducesResponseType(typeof(WardLeaveTemplateView),200)]
     public async Task<IActionResult> UploadTemplate([FromForm] TemplateUpload form, CancellationToken ct)
     {
@@ -74,7 +76,7 @@ public sealed class LeaveDraftsController(ILeaveDrafts drafts,IConfiguration con
     [HttpGet("leave-drafts/{id:guid}/docx"), Authorize(Policy="workflow.leave.request")]
     [ProducesResponseType(typeof(Stream),200,DocxMime)]
     public Task<IActionResult> Read(Guid id,CancellationToken ct)=>Execute(()=>drafts.Read(Actor,id,false,ct));
-    [HttpPut("leave-drafts/{id:guid}/docx"), Authorize(Policy="workflow.leave.request"),Consumes("multipart/form-data"),RequestSizeLimit(11*1024*1024)]
+    [HttpPut("leave-drafts/{id:guid}/docx"), Authorize(Policy="workflow.leave.request"),Consumes("multipart/form-data"),RequestSizeLimit(21*1024*1024)]
     [ProducesResponseType(typeof(LeaveDraftView),200)]
     public async Task<IActionResult> Upload(Guid id,[FromForm] LeaveUpload form,CancellationToken ct)
     {

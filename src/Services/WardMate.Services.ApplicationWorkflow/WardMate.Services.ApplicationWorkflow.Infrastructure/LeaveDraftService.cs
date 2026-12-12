@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -12,9 +13,12 @@ using WardMate.SharedKernel.Blob;
 namespace WardMate.Services.ApplicationWorkflow.Infrastructure;
 
 public sealed class LeaveDraftService(WorkflowDbContext db, IConfiguration config, TimeProvider clock,
-    IBlobStorageClient? storage = null, Azure.Storage.Blobs.BlobServiceClient? blobService=null) : ILeaveDrafts
+    IBlobStorageClient? storage = null, Azure.Storage.Blobs.BlobServiceClient? blobService=null, IRuntimeSettings? runtime=null) : ILeaveDrafts
 {
-    public const int MaxBytes = 10 * 1024 * 1024;
+    // Trần cứng (bằng Max của file.leaveAttachmentMaxMb); giới hạn thực tế IT_ADMIN đặt là Limit.
+    public const int MaxBytes = 20 * 1024 * 1024;
+    private readonly IRuntimeSettings values = runtime ?? new RuntimeSettingsStore(config);
+    public long Limit => Math.Min(MaxBytes, values.Get(SettingKeys.FileLeaveAttachmentMaxMb) * 1024L * 1024);
     private const string Container = LeaveBlobMaintenance.Container;
     private static WorkflowResult<T> Fail<T>(int status, string code, string? message = null) =>
         WorkflowResult<T>.Fail(status, "leave." + code, message ?? code switch
@@ -69,14 +73,14 @@ public sealed class LeaveDraftService(WorkflowDbContext db, IConfiguration confi
             ? WorkflowResult<LeaveTemplateDescriptor>.Ok(legacy)
             : Fail<LeaveTemplateDescriptor>(503,"template_unavailable");
     }
-    private static async Task<byte[]?> Bounded(Stream stream, CancellationToken ct)
+    private async Task<byte[]?> Bounded(Stream stream, CancellationToken ct)
     {
         using var data = new MemoryStream();
         var buffer = new byte[81920];
         int read;
         while ((read = await stream.ReadAsync(buffer,ct)) > 0)
         {
-            if (data.Length + read > MaxBytes) return null;
+            if (data.Length + read > Limit) return null;
             data.Write(buffer,0,read);
         }
         return data.ToArray();

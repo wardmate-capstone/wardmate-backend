@@ -1,3 +1,4 @@
+using WardMate.RuntimeSettings;
 using WardMate.Auditing;
 using WardMate.SharedKernel.Web;
 using Microsoft.AspNetCore.Mvc;
@@ -16,7 +17,9 @@ builder.Services.AddControllers().ConfigureApiBehaviorOptions(options => options
     { Status = 400, Title = "Dữ liệu không hợp lệ.", Extensions = { ["code"] = "validation.failed" } }));
 var deadlinePolicy = builder.Configuration.GetSection("ReviewDeadline").Get<WardMate.Services.ApplicationWorkflow.Domain.ReviewDeadlinePolicy>() ?? new();
 if (deadlinePolicy.Enabled) deadlinePolicy.Validate();
-builder.Services.AddSingleton(deadlinePolicy);
+// SYS-SETTINGS-01: mỗi lần dựng handler đọc giá trị IT_ADMIN hiện hành; khóa cấu hình ReviewDeadline:* là giá trị dự phòng.
+builder.Services.AddRuntimeSettings(builder.Configuration);
+builder.Services.AddTransient(sp => WardMate.Services.ApplicationWorkflow.Application.ReviewDeadlineSettings.Effective(deadlinePolicy, sp.GetRequiredService<IRuntimeSettings>()));
 builder.Services.AddWorkflowApplication();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddHttpClient<IDocumentContentsClient, DocumentContentsClient>(client => client.Timeout = TimeSpan.FromSeconds(10))
