@@ -121,8 +121,7 @@ public sealed class AiUsageService(DbContextOptions<ChatDbContext> options, ICon
     {
         if (!Configured) throw new AiFailure(503, "chat.not_configured", "Chưa cấu hình database AIOCR.");
         if (to < from || to.DayNumber - from.DayNumber > 92) throw new AiFailure(400, "ai.invalid_range", "Khoảng ngày phải tăng dần, tối đa 93 ngày.");
-        var start = DateTime.SpecifyKind(from.ToDateTime(TimeOnly.MinValue).AddHours(-7), DateTimeKind.Utc);
-        var end = DateTime.SpecifyKind(to.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-7), DateTimeKind.Utc);
+        var (start, end) = AiUsageStats.PeriodUtc(from, to);
         await using var db = Open();
         var rows = await db.AiRequestLogs.AsNoTracking().Where(x => x.CreatedAt >= start && x.CreatedAt < end)
             .GroupBy(x => new { Day = x.CreatedAt.AddHours(7).Date, x.Operation })
@@ -136,6 +135,10 @@ public sealed class AiUsageService(DbContextOptions<ChatDbContext> options, ICon
                 Output = g.Sum(x => (long?)x.OutputTokens) ?? 0,
                 Total = g.Sum(x => (long?)x.TotalTokens) ?? 0
             }).ToListAsync(ct);
+        // AI-USAGE-STATS-01: 4 cột nhẹ để đếm người dùng duy nhất (tối đa 93 ngày × trần lượt/ngày).
+        var logs = await db.AiRequestLogs.AsNoTracking()
+            .Where(x => x.CreatedAt >= start && x.CreatedAt < end && AiOperations.Limited.Contains(x.Operation))
+            .Select(x => new AiUsageLogRow(x.CreatedAt, x.UserId, x.Operation, x.Outcome)).ToListAsync(ct);
         var since = TodayStartUtc();
         var used = await db.AiRequestLogs.AsNoTracking()
             .CountAsync(x => x.CreatedAt >= since && x.Outcome != AiOutcomes.Rejected && AiOperations.Limited.Contains(x.Operation), ct);
@@ -143,7 +146,8 @@ public sealed class AiUsageService(DbContextOptions<ChatDbContext> options, ICon
             && x.Outcome != AiOutcomes.Rejected && AiOperations.Limited.Contains(x.Operation), ct);
         return new(from, to, PerUser(settings), Total(settings), MaxOutputTokens(settings), used, rows
             .Select(r => new AiUsageDay(DateOnly.FromDateTime(r.Day), r.Operation, r.Success, r.Failed, r.Rejected, r.Prompt, r.Output, r.Total))
-            .OrderBy(x => x.Date).ThenBy(x => x.Operation).ToList(), GuestTotal(settings), GuestPerIp(settings), guestUsed, CitizenAssistPerUser(settings), FormLineAssistPerUser(settings));
+            .OrderBy(x => x.Date).ThenBy(x => x.Operation).ToList(), GuestTotal(settings), GuestPerIp(settings), guestUsed, CitizenAssistPerUser(settings), FormLineAssistPerUser(settings),
+            AiUsageStats.Summarize(from, to, logs, clock.GetUtcNow().UtcDateTime));
     }
 
     private static string Clip(string value, int max) => value.Length <= max ? value : value[..max];
