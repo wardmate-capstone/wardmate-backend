@@ -5564,3 +5564,69 @@ Body `{ "expectedVersion": 3, "reason": "Quay về mặc định" }`. Xóa giá 
   - **Không cộng `uniqueUsers` của các ngày hoặc các chức năng lại**: một người dùng 3 ngày xuất hiện ở cả 3 ngày nhưng chỉ tính 1 lần cho cả kỳ.
 - **Lỗi:** như cũ. **Không migration**: dùng bảng `ai_request_logs` có sẵn (đã có cột `UserId`).
 - **Dùng sai thường gặp:** lấy `days[].success` cộng lại rồi gọi là "số người dùng" → sai; dùng `summary.uniqueUsers`. So kỳ này với kỳ khác có độ dài khác nhau → so theo `days`.
+
+## Thêm nhận xét từ gợi ý AI và theo dõi hồ sơ trễ hạn — 13/12/2026 (AI-REVIEW-COMMENT-01, DEADLINE-OUTCOME-01)
+
+### 1. `POST /api/v1/ai-ocr/applications/{applicationId}/dossier-assist` thêm `findings`
+
+**Mục đích:** để cán bộ bấm "Thêm vào nhận xét" ngay cạnh từng thiếu sót AI tìm ra, không phải gõ lại. Các trường cũ (`missingItems`, `issues`, `suggestedComment`…) giữ nguyên.
+
+```jsonc
+"findings": [
+  { "id": "F1", "kind": "ISSUE",            // MISSING | ISSUE | MISMATCH
+    "message": "Chưa có Giấy chứng sinh.",   // câu ngắn cho cán bộ
+    "suggestedComment": "Đề nghị Ông/Bà bổ sung Giấy chứng sinh.",  // câu gửi người dân, cán bộ sửa được trước khi thêm
+    "targetType": "CHECKLIST_ITEM", "targetId": "<mã mục checklist>", "targetLabel": "Giấy chứng sinh" },
+  { "id": "F2", "kind": "ISSUE", "message": "Ngày sinh ghi sai định dạng.", "suggestedComment": "...",
+    "targetType": null, "targetId": null, "targetLabel": null }   // điểm chung: cán bộ tự chọn mục trước khi thêm
+]
+```
+
+- BE chỉ gắn `targetId` khi khớp **tên mục checklist thật** của hồ sơ (AI trả tên mục; BE đối chiếu). Không khớp → `targetType = null`, không đoán.
+- Kiểm tra cứng "tệp giống tờ khai nộp vào mục giấy tờ" (AI-DOSSIER-GUARD-01) luôn có một phát hiện gắn đúng mục đó.
+- Nếu AI không trả `findings`, BE dựng từ `missingItems`, `issues` và đối chiếu `MISMATCH` (theo tệp nguồn).
+- Tối đa 50 phát hiện; `suggestedComment` tối đa 2000 ký tự.
+
+### 2. Nhận xét có nguồn `source` và thêm nhiều nhận xét một lần
+
+- `POST /api/v1/officer/applications/{id}/comments`: body thêm trường tùy chọn `"source": "AI_SUGGESTION"` (mặc định `OFFICER`). Giá trị khác → 400 `workflow.validation`.
+- **Mới** `POST /api/v1/officer/applications/{id}/comments/batch` (cán bộ đang thụ lý, quyền `workflow.comments.write`):
+
+```json
+{ "comments": [
+  { "versionNumber": 2, "targetType": "CHECKLIST_ITEM", "targetId": "<id>", "fieldLabel": "Giấy chứng sinh",
+    "commentText": "Đề nghị Ông/Bà bổ sung Giấy chứng sinh.", "source": "AI_SUGGESTION" } ] }
+```
+
+  - 1–20 nhận xét; **tất cả hoặc không gì cả**: một mục sai (mục không còn trong phiên bản, sai phiên bản) thì không thêm mục nào.
+  - 200 trả `ReviewResultDto` như API một nhận xét. Lỗi giống API một nhận xét: 400 `application.invalid_target` (nêu tên mục sai), 403 `application.forbidden`, 409 `application.invalid_status` (chỉ khi `UNDER_REVIEW`), 409 `application.version_conflict`.
+- `GET .../comments` và `diff`: mỗi nhận xét có thêm `source`. FE hiện nhãn nhỏ "Từ gợi ý AI" cho `AI_SUGGESTION`. Người dân vẫn thấy nhận xét như bình thường; cán bộ là người gửi và chịu trách nhiệm.
+- **Không** có chuyện AI tự thêm nhận xét: chỉ cán bộ bấm mới thêm.
+
+### 3. Kết quả hạn tiền kiểm của từng hồ sơ (`deadlineOutcome`)
+
+**Vấn đề cũ:** hồ sơ quá hạn mà cán bộ vẫn xử lý xong thì trạng thái đổi sang `DOCUMENTS_READY`/`OFFICIALLY_RECEIVED`, danh sách và bộ lọc `overdue=true` (chỉ hồ sơ đang mở) không còn cho thấy hồ sơ đã trễ.
+
+**Nay:** hạn (`dueAtUtc`) vốn được đóng băng khi hồ sơ sẵn sàng, nên BE tính được kết quả cho mọi hồ sơ, kể cả hồ sơ cũ, không cần migration dữ liệu:
+
+| `deadlineOutcome` | Nghĩa |
+|---|---|
+| `ON_TIME` | Sẵn sàng trước hoặc đúng hạn |
+| `LATE` | Sẵn sàng **sau hạn** (đã xử lý xong nhưng trễ) |
+| `OVERDUE` | Đang xử lý và đã quá hạn (tạm dừng bắt đầu sau hạn vẫn tính quá hạn) |
+| `PENDING` | Đang xử lý, chưa tới hạn |
+| `CLOSED` | Dừng (hủy/rút…) khi chưa sẵn sàng |
+| `UNKNOWN` | Hồ sơ cũ thiếu căn cứ hạn |
+| `NOT_APPLICABLE` | Không áp dụng hạn |
+
+- Có trong: danh sách `GET /api/v1/officer/applications`, `GET /api/v1/officer/applications/pending`, danh sách hồ sơ của người dân, và chi tiết hồ sơ. Chi tiết có thêm `lateWorkingMinutes` (số phút làm việc bị trễ theo lịch đã chụp vào hồ sơ; không trừ ngày đóng cửa riêng của phường; null nếu không trễ).
+- **Bộ lọc mới** `deadlineOutcome` trên hai API danh sách của cán bộ/Manager, nhiều giá trị cách dấu phẩy:
+  - `?deadlineOutcome=LATE` → hồ sơ đã xong nhưng trễ.
+  - `?deadlineOutcome=LATE,OVERDUE` → mọi hồ sơ **từng hoặc đang** quá hạn.
+  - Giá trị sai (ví dụ `TRE`) → danh sách rỗng, không bỏ qua lặng lẽ.
+  - `overdue=true` cũ giữ nguyên nghĩa (= `OVERDUE`).
+- **Lịch sử:** khi cán bộ xác nhận sẵn sàng sau hạn, dòng lịch sử `DOCUMENTS_READY` có thêm câu "Xác nhận sau hạn tiền kiểm (dd/MM/yyyy HH:mm), trễ X giờ Y phút làm việc." và `deadlineHistory` có sự kiện `COMPLETED_LATE`. Chỉ áp dụng cho lần xác nhận từ nay; hồ sơ cũ vẫn có `deadlineOutcome = LATE` nhưng lịch sử không được viết lại.
+- **Không chặn** cán bộ xử lý hồ sơ đã quá hạn (người dân vẫn cần giấy tờ).
+- **Analytics:** con số "hoàn thành trễ" (`completedLate`) đã có từ trước và cùng quy tắc; để xem danh sách hồ sơ trễ, FE gọi danh sách cán bộ với `deadlineOutcome=LATE` (thêm `procedureId`, `assignee` để lọc theo thủ tục/cán bộ).
+
+**Triển khai:** Workflow cần migration `20261213151032_CommentSource` (thêm cột `source` vào `application_comments`, mặc định `OFFICER`). AIOCR không migration.
