@@ -6597,3 +6597,29 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Kiểm tra local:** build Release `-warnaserror` 0/0; `dotnet test` 412/412 (8 ca mới: gắn mục theo tên thật/không đoán, dự phòng từ câu rời và MISMATCH, parser findings + tương thích cũ; batch tất cả-hoặc-không + nguồn; validator; xác nhận sau hạn → LATE, 90 phút, câu lịch sử, COMPLETED_LATE; đúng hạn → ON_TIME; 7 kết quả khớp giữa `Of` và bộ lọc). Chưa chạy với Postgres/Gemini thật (bộ lọc dịch SQL chưa kiểm trên DB).
 - **Deploy:** AIOCR + ApplicationWorkflow; Workflow cần migration `CommentSource` trên DB Workflow trước/khi chạy image mới. Không cấu hình mới.
 - **Commit gợi ý:** `feat(aiocr): map dossier review findings to checklist items` (DossierFindings.cs), `feat(aiocr): return findings from dossier assist`, `feat(workflow): record comment source and add batch comments`, `feat(workflow): add comment source migration` (migration), `feat(workflow): expose deadline outcome and late filter`, `feat(workflow): note late readiness in history`, `test: cover AI findings and deadline outcome` (2 file test riêng), `docs: document AI review comments and late tracking`.
+
+## DEPLOY-1213b — REVIEW-AI-DEADLINE-1213 lên Azure (AIOCR + ApplicationWorkflow) — 2026-12-13 (UTC+07)
+
+- **Git:** chủ dự án duyệt "Push và deploy".
+  - 13 commit (6 feat, 2 test, 5 docs). `kha` ngang `origin` nên không rebase. Không có file nào ngoài danh sách bị đổi.
+  - Build Release `-warnaserror -m:1` 0/0, `dotnet test` 412/412. Push `kha` `08116fe..07082ce` (không force). `main`/`deploy` vẫn ở `08116fe`.
+  - Commit `record comment source and add batch comments` và `expose deadline outcome and late filter` cùng sửa `ReviewContracts.cs`, nên commit đầu đứng riêng có thể không build. Cả bộ build/test đạt.
+- **Migration DB Workflow (Cloud Shell, psql; connection string chỉ nằm trong biến, không in):**
+  - Kiểm trước: chưa có cột `application_comments.source`, đã có `20261211154622_AddLeaveQuotasAndHolidayLoginNotices`, bảng có 16 nhận xét.
+  - Chạy script idempotent sinh bằng `dotnet ef migrations script 20261211154622_AddLeaveQuotasAndHolidayLoginNotices 20261213151032_CommentSource --idempotent`.
+  - Kiểm sau: cột `source` `character varying(20)` NOT NULL, mặc định `'OFFICER'`; có ràng buộc `ck_application_comments_source`; có dòng `20261213151032_CommentSource` trong `__EFMigrationsHistory`; 16 nhận xét cũ đều là `OFFICER`.
+  - Migration chạy trước khi đổi image; image Workflow cũ vẫn chạy được nhờ cột có mặc định. File SQL tạm trên Cloud Shell đã xóa.
+- **Image (local, clone sạch `kha` @ `07082ce` tại `E:\wm-1213b`, `core.longpaths=true`), tag `reviewai-20261213-01`:**
+
+  | Dịch vụ | Digest mới | Rollback (image cũ) |
+  |---|---|---|
+  | wardmate-application-workflow | `sha256:d094294f2d7fb266c897712af4f39a6db76b55024f3847479455c37d71528188` | `sha256:54b1ac8eedb8e7afaa1bdbd1e4a621f312a4693bf2a6c6a13df0b5561beee439` (`syssettings-20261212-01`) |
+  | wardmate-aiocr | `sha256:cd53be877e5a4e1f4b13616272a2edbef85ed4b1d4f3313d0a0f1a6b4ff612f7` | `sha256:96b5bdc6a682a3066f455b30a3792d3d6a63594254d9b2cbb48d92a3749d0b42` (`usagestats-20261213-01`) |
+
+- **Trên Azure Cloud Shell, từng dịch vụ một:**
+  - Workflow rồi AIOCR, `az containerapp update` → `Succeeded`, `/health/ready` 200.
+  - Gateway `/health` 200.
+  - `POST /api/v1/officer/applications/{id}/comments/batch` không token → 401; `GET /api/v1/officer/applications?deadlineOutcome=LATE` không token → 401.
+- **Không đổi:** cấu hình, secret.
+- **Chưa kiểm:** chưa dùng tài khoản cán bộ để xem trường `deadlineOutcome` trong danh sách và `findings` của dossier-assist.
+- **Còn mở:** khóa `ai.dailyCitizenAssistPerUser` trên Azure vẫn là 5, cần IT_ADMIN gọi `POST /api/v1/system/settings/ai.dailyCitizenAssistPerUser/reset`. Thư mục tạm `E:\wm-1213b` chưa xóa.
