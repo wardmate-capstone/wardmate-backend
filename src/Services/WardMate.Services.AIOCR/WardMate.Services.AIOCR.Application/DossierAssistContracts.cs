@@ -34,10 +34,18 @@ public sealed record DossierField(string Name, string? Value, string? Source);
 public sealed record DossierCrossCheck(string Field, string? ValueInForm, string? ValueInDocument, string? SourceDocument,
     string Result, string? Note);
 public sealed record DossierModelReview(string OverallAssessment, string Summary, DossierField[] ExtractedFields,
-    DossierCrossCheck[] CrossChecks, string[] MissingItems, string[] Issues, string? SuggestedComment);
+    DossierCrossCheck[] CrossChecks, string[] MissingItems, string[] Issues, string? SuggestedComment, DossierModelFinding[]? Findings = null);
 public sealed record DossierAssistResult(Guid ApplicationId, DateTime AnalyzedAt, string ApplicationStatus, string Model,
     string OverallAssessment, string Summary, IReadOnlyList<DossierFileSummary> Files, DossierField[] ExtractedFields,
-    DossierCrossCheck[] CrossChecks, string[] MissingItems, string[] Issues, string? SuggestedComment, string Disclaimer);
+    DossierCrossCheck[] CrossChecks, string[] MissingItems, string[] Issues, string? SuggestedComment, string Disclaimer,
+    IReadOnlyList<DossierFinding>? Findings = null);
+
+// AI-REVIEW-COMMENT-01: một phát hiện mô hình nêu; ChecklistTitle là tên mục đúng như đã gửi cho mô hình, null = điểm chung.
+public sealed record DossierModelFinding(string? ChecklistTitle, string Message, string? SuggestedComment);
+// Phát hiện đã gắn mục checklist để cán bộ bấm "Thêm vào nhận xét" (POST workflow .../comments với targetType/targetId/fieldLabel).
+// TargetType null = điểm chung, cán bộ tự chọn mục trước khi thêm.
+public sealed record DossierFinding(string Id, string Kind, string Message, string SuggestedComment,
+    string? TargetType, string? TargetId, string? TargetLabel);
 
 public interface IDossierSource
 {

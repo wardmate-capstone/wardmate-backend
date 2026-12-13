@@ -312,7 +312,9 @@ public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiU
             }) },
             ["missingItems"] = new { type = "array", items = new { type = "string" } },
             ["issues"] = new { type = "array", items = new { type = "string" } },
-            ["suggestedComment"] = text
+            ["suggestedComment"] = text,
+            // AI-REVIEW-COMMENT-01
+            ["findings"] = new { type = "array", items = Schema(new() { ["checklistTitle"] = text, ["message"] = new { type = "string" }, ["suggestedComment"] = text }) }
         });
         var raw = await Generate(AiOperations.DossierAssist, OfficerInstruction, new object[] { new { role = "user", parts } }, schema, ct);
         return (ParseDossierReview(raw), ModelFor(AiOperations.DossierAssist, config)!);
@@ -330,6 +332,8 @@ public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiU
         "Không dùng một tờ khai/đơn khác hoặc tệp cùng mẫu với tờ khai làm nguồn đối chiếu; " +
         "(3) liệt kê mục bắt buộc chưa có tệp, giấy tờ không đúng yêu cầu bản chính/bản sao, trường bị bỏ trống, định dạng ngày sai, ảnh mờ/thiếu trang; " +
         "(4) nếu có vấn đề, viết suggestedComment là một đoạn nhận xét lịch sự gửi công dân nêu cụ thể cần sửa/bổ sung gì; nếu không có vấn đề thì suggestedComment = null. " +
+        "(5) findings: mỗi vấn đề ở (0)–(3), kể cả thông tin MISMATCH, là MỘT phần tử: checklistTitle ghi ĐÚNG tên mục trong danh mục mà vấn đề thuộc về (null nếu là điểm chung), " +
+        "message là câu ngắn cho cán bộ, suggestedComment là một câu nhận xét lịch sự gửi công dân chỉ về riêng vấn đề đó; không có vấn đề thì findings = []. " +
         "Không trích dẫn điều luật, không kết luận hồ sơ hợp lệ/được duyệt/được tiếp nhận, không đánh giá thật giả hay danh tính: đây chỉ là gợi ý để cán bộ tự quyết. " +
         "Không đoán giá trị không đọc được: trả null. overallAssessment: NO_ISSUES_FOUND khi không thấy vấn đề, NEEDS_ATTENTION khi có vấn đề, INSUFFICIENT_DATA khi thiếu dữ liệu để kiểm tra. Trả lời tiếng Việt.";
 
@@ -344,7 +348,9 @@ public sealed class GeminiAssistant(HttpClient http, IConfiguration config, IAiU
                 || !Short(c.Field, 200) || !Short(c.ValueInForm, 1000) || !Short(c.ValueInDocument, 1000) || !Short(c.SourceDocument, 500) || !Short(c.Note, 1000))
             || review.MissingItems is null || review.MissingItems.Length > 50 || review.MissingItems.Any(x => x is null || x.Length > 1000)
             || review.Issues is null || review.Issues.Length > 50 || review.Issues.Any(x => x is null || x.Length > 1000)
-            || !Short(review.SuggestedComment, 3000)) throw Invalid();
+            || !Short(review.SuggestedComment, 3000)
+            || review.Findings is { Length: > 50 } || review.Findings?.Any(x => x is null || string.IsNullOrWhiteSpace(x.Message) || !Short(x.Message, 1000)
+                || !Short(x.ChecklistTitle, 500) || !Short(x.SuggestedComment, 3000)) == true) throw Invalid();
         // The model may not call a dossier issue-free while it lists a mismatch or a gap.
         if (review.OverallAssessment == DossierAssessments.NoIssuesFound
             && (review.Issues.Length > 0 || review.MissingItems.Length > 0 || review.CrossChecks.Any(c => c.Result == CrossCheckResults.Mismatch)))

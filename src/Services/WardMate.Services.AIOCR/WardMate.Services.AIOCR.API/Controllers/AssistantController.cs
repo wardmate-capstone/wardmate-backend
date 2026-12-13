@@ -73,7 +73,8 @@ public sealed class AssistantController(ICccdExtractionService cccd, IDocumentPr
         var review = DossierGuard.Apply(bundle, modelReview);
         var files = bundle.Files.Select(f => new DossierFileSummary(f.Kind, f.Id, f.ChecklistId, f.ChecklistTitle, f.FileName, f.SkipReason is null, f.SkipReason)).ToArray();
         return Ok(new DossierAssistResult(applicationId, DateTime.UtcNow, bundle.ApplicationStatus, model, review.OverallAssessment, review.Summary,
-            files, review.ExtractedFields, review.CrossChecks, review.MissingItems, review.Issues, review.SuggestedComment, DossierDisclaimer));
+            files, review.ExtractedFields, review.CrossChecks, review.MissingItems, review.Issues, review.SuggestedComment, DossierDisclaimer,
+            DossierFindings.Build(bundle, review)));
     }
     // AI-FORM-LINE-01: người dân (chủ hồ sơ, DRAFT/NEED_REVISION) hỏi AI hỗ trợ MỘT dòng của tờ khai đang điền trực tuyến.
     // Không lưu câu hỏi; hạn mức riêng Assistant:DailyFormLineAssistPerUser; lần bấm đầu của dòng mẫu được dùng chung cache 7 ngày.
