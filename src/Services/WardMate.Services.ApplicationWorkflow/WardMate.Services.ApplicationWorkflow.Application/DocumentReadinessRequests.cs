@@ -21,10 +21,21 @@ public sealed class ConfirmDocumentReadinessHandler(IApplicationReviewStore stor
         if (a.Checklists.Any(x => x.IsRequired && x.Status != ChecklistStates.Completed))
             return WorkflowResult<ReviewResultDto>.Fail(409, "application.checklist_incomplete", "Chưa hoàn thành đủ các mục checklist bắt buộc.");
         var now = clock.GetUtcNow().UtcDateTime;
-        a.History.Add(new() { ApplicationId = a.Id, FromStatus = a.Status, ToStatus = ApplicationStates.DocumentsReady,
-            ChangedBy = actor.Id, Reason = "Giấy tờ đã sẵn sàng để người dân mang đến phường; không phải quyết định giải quyết thủ tục.", CreatedAt = now });
-        a.Status = ApplicationStates.DocumentsReady;
         a.DocumentsReadyAt = now;
+        var reason = "Giấy tờ đã sẵn sàng để người dân mang đến phường; không phải quyết định giải quyết thủ tục.";
+        // DEADLINE-OUTCOME-01: ghi rõ vào lịch sử khi xác nhận sau hạn, để tra cứu về sau vẫn thấy hồ sơ đã trễ.
+        if (a.DeadlineStatus == "KNOWN" && a.DueAtUtc is DateTime due && now > due)
+        {
+            var late = DeadlineOutcomes.LateWorkingMinutes(a);
+            reason += $" Xác nhận sau hạn tiền kiểm ({due.AddHours(7):dd/MM/yyyy HH:mm})"
+                + (late is int m ? $", trễ {DeadlineOutcomes.Describe(m)} làm việc." : ".");
+            var events = System.Text.Json.JsonSerializer.Deserialize<List<DeadlineEvent>>(a.DeadlineHistory) ?? [];
+            events.Add(new("COMPLETED_LATE", now, actor.Id, due, due));
+            a.DeadlineHistory = System.Text.Json.JsonSerializer.Serialize(events);
+        }
+        a.History.Add(new() { ApplicationId = a.Id, FromStatus = a.Status, ToStatus = ApplicationStates.DocumentsReady,
+            ChangedBy = actor.Id, Reason = reason, CreatedAt = now });
+        a.Status = ApplicationStates.DocumentsReady;
         a.UpdatedAt = now;
         return WorkflowResult<ReviewResultDto>.Ok(new(ApplicationDto.From(a), a.AssignedOfficerId, a.ResubmitCount, version.VersionNumber));
     }, ct);
