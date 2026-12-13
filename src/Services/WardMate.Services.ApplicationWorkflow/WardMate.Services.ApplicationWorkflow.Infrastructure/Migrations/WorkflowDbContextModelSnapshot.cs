@@ -232,6 +232,14 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("officer_id");
 
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("OFFICER")
+                        .HasColumnName("source");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -277,6 +285,8 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure.Migrations
 
                     b.ToTable("application_comments", null, t =>
                         {
+                            t.HasCheckConstraint("ck_application_comments_source", "source IN ('OFFICER','AI_SUGGESTION')");
+
                             t.HasCheckConstraint("ck_application_comments_status", "status IN ('OPEN','RESOLVED','WITHDRAWN')");
 
                             t.HasCheckConstraint("ck_application_comments_target", "target_type IN ('FORM_FIELD','CHECKLIST_ITEM')");
