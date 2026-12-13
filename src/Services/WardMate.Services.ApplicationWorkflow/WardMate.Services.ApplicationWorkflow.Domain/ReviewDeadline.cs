@@ -135,3 +135,46 @@ public static class ReviewDeadline
         a.DeadlinePausedAtUtc = null; Log(a, "CANCEL", now, actor, a.DueAtUtc);
     }
 }
+
+// DEADLINE-OUTCOME-01: kết quả hạn tiền kiểm của từng hồ sơ, tính từ dữ liệu đã lưu (hạn đóng băng khi hồ sơ sẵn sàng),
+// nên hồ sơ quá hạn nhưng sau đó vẫn được xác nhận sẵn sàng/tiếp nhận vẫn nhận ra là LATE.
+public static class DeadlineOutcomes
+{
+    public const string OnTime = "ON_TIME";            // sẵn sàng trước hoặc đúng hạn
+    public const string Late = "LATE";                 // sẵn sàng sau hạn
+    public const string Overdue = "OVERDUE";           // còn đang xử lý và đã quá hạn
+    public const string Pending = "PENDING";           // còn đang xử lý, chưa tới hạn
+    public const string Closed = "CLOSED";             // dừng (hủy/rút...) khi chưa sẵn sàng
+    public const string Unknown = "UNKNOWN";           // thiếu căn cứ hạn (dữ liệu cũ)
+    public const string NotApplicable = "NOT_APPLICABLE";
+    public static readonly string[] All = [OnTime, Late, Overdue, Pending, Closed, Unknown, NotApplicable];
+    public static readonly string[] OpenStatuses = ["SUBMITTED", "UNDER_REVIEW", "NEED_REVISION"];
+
+    public static string Of(string deadlineStatus, DateTime? due, DateTime? ready, DateTime? paused, string status, DateTime now)
+    {
+        if (deadlineStatus == "NOT_APPLICABLE") return NotApplicable;
+        if (deadlineStatus != "KNOWN" || due is null) return Unknown;
+        if (ready is not null) return ready <= due ? OnTime : Late;
+        if (!OpenStatuses.Contains(status)) return Closed;
+        // Giống bộ lọc overdue và Analytics: tạm dừng bắt đầu sau hạn vẫn là quá hạn.
+        return due < (paused ?? now) ? Overdue : Pending;
+    }
+
+    // Số phút làm việc bị trễ theo lịch đã chụp vào hồ sơ (không trừ ngày đóng cửa riêng của phường); null nếu không trễ/không tính được.
+    public static int? LateWorkingMinutes(ApplicationRecord a)
+    {
+        if (a.DeadlineStatus != "KNOWN" || a.DueAtUtc is not DateTime due || a.DocumentsReadyAt is not DateTime ready || ready <= due
+            || string.IsNullOrWhiteSpace(a.DeadlinePolicySnapshot)) return null;
+        try
+        {
+            var policy = JsonSerializer.Deserialize<ReviewDeadlinePolicy>(a.DeadlinePolicySnapshot);
+            if (policy is null) return null;
+            policy.Validate();
+            return (int)Math.Ceiling(TimeSpan.FromTicks(ReviewDeadline.WorkingTicks(due, ready, policy)).TotalMinutes);
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return null; }
+    }
+
+    public static string Describe(int minutes) =>
+        minutes >= 60 ? $"{minutes / 60} giờ{(minutes % 60 > 0 ? $" {minutes % 60} phút" : "")}" : $"{minutes} phút";
+}

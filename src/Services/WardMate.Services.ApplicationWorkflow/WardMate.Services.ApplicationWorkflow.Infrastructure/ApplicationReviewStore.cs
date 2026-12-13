@@ -31,10 +31,13 @@ public sealed class ApplicationReviewStore(WorkflowDbContext db) : IApplicationR
         if (input.Assignee == "me") q = q.Where(x => x.AssignedOfficerId == actor.Id);
         else if (input.Assignee == "unassigned") q = q.Where(x => x.AssignedOfficerId == null);
         else if (Guid.TryParse(input.Assignee, out var target)) q = q.Where(x => x.AssignedOfficerId == target);
-        if (input.Overdue == true) q = Overdue(q, DateTime.UtcNow);
+        var listNow = DateTime.UtcNow;
+        if (input.Overdue == true) q = Overdue(q, listNow);
+        q = ByOutcome(q, input.DeadlineOutcome, listNow);
         var total = await q.CountAsync(ct);
         var items = await Order(q, actor, input.Sort, true).Skip((input.Page - 1) * input.PageSize).Take(input.PageSize)
-            .Select(x => new ApplicationSummaryDto(x.Id, x.ApplicationCode, x.ProcedureId, x.ProcedureTitle, x.Status, x.CreatedAt, x.SubmittedAt, x.WardCode, x.AssignedOfficerId, x.FirstSubmittedAtUtc, x.DueAtUtc, x.DocumentsReadyAt, x.DeadlineStatus, x.DeadlinePausedAtUtc, x.CategoryId, x.CategoryName, x.AssignedOfficerName, x.AssignedAt, x.ResubmitCount, x.AssignmentVersion, x.ApplicantName)).ToArrayAsync(ct);
+            .Select(x => new ApplicationSummaryDto(x.Id, x.ApplicationCode, x.ProcedureId, x.ProcedureTitle, x.Status, x.CreatedAt, x.SubmittedAt, x.WardCode, x.AssignedOfficerId, x.FirstSubmittedAtUtc, x.DueAtUtc, x.DocumentsReadyAt, x.DeadlineStatus, x.DeadlinePausedAtUtc, x.CategoryId, x.CategoryName, x.AssignedOfficerName, x.AssignedAt, x.ResubmitCount, x.AssignmentVersion, x.ApplicantName,
+                DeadlineOutcomes.Of(x.DeadlineStatus, x.DueAtUtc, x.DocumentsReadyAt, x.DeadlinePausedAtUtc, x.Status, listNow))).ToArrayAsync(ct);
         return new(items, input.Page, input.PageSize, total);
     }
 
@@ -80,15 +83,40 @@ public sealed class ApplicationReviewStore(WorkflowDbContext db) : IApplicationR
         if (input.Assignee == "me") q = q.Where(x => x.AssignedOfficerId == actor.Id);
         else if (input.Assignee == "unassigned") q = q.Where(x => x.AssignedOfficerId == null);
         else if (Guid.TryParse(input.Assignee, out var target)) q = q.Where(x => x.AssignedOfficerId == target);
-        if (input.Overdue == true) q = Overdue(q, DateTime.UtcNow);
+        var listNow = DateTime.UtcNow;
+        if (input.Overdue == true) q = Overdue(q, listNow);
+        q = ByOutcome(q, input.DeadlineOutcome, listNow);
         var total = await q.CountAsync(ct);
         var page = Math.Max(1, input.Page);
         var pageSize = Math.Clamp(input.PageSize, 1, 100);
         var items = await Order(q, actor, input.Sort, false)
             .Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(x => new ApplicationSummaryDto(x.Id, x.ApplicationCode, x.ProcedureId, x.ProcedureTitle, x.Status, x.CreatedAt, x.SubmittedAt, x.WardCode, x.AssignedOfficerId, x.FirstSubmittedAtUtc, x.DueAtUtc, x.DocumentsReadyAt, x.DeadlineStatus, x.DeadlinePausedAtUtc, x.CategoryId, x.CategoryName, x.AssignedOfficerName, x.AssignedAt, x.ResubmitCount, x.AssignmentVersion, x.ApplicantName))
+            .Select(x => new ApplicationSummaryDto(x.Id, x.ApplicationCode, x.ProcedureId, x.ProcedureTitle, x.Status, x.CreatedAt, x.SubmittedAt, x.WardCode, x.AssignedOfficerId, x.FirstSubmittedAtUtc, x.DueAtUtc, x.DocumentsReadyAt, x.DeadlineStatus, x.DeadlinePausedAtUtc, x.CategoryId, x.CategoryName, x.AssignedOfficerName, x.AssignedAt, x.ResubmitCount, x.AssignmentVersion, x.ApplicantName,
+                DeadlineOutcomes.Of(x.DeadlineStatus, x.DueAtUtc, x.DocumentsReadyAt, x.DeadlinePausedAtUtc, x.Status, listNow)))
             .ToArrayAsync(ct);
         return new(items, page, pageSize, total);
+    }
+
+    // DEADLINE-OUTCOME-01: lọc theo kết quả hạn, nhiều giá trị cách nhau dấu phẩy (ví dụ LATE,OVERDUE = mọi hồ sơ từng/đang quá hạn).
+    // Cùng quy tắc với DeadlineOutcomes.Of. Giá trị không hợp lệ: không có kết quả, không bỏ qua lặng lẽ.
+    public static IQueryable<ApplicationRecord> ByOutcome(IQueryable<ApplicationRecord> q, string? outcomes, DateTime now)
+    {
+        if (string.IsNullOrWhiteSpace(outcomes)) return q;
+        var set = outcomes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => x.ToUpperInvariant()).ToHashSet();
+        if (set.Any(x => !DeadlineOutcomes.All.Contains(x))) return q.Where(_ => false);
+        bool onTime = set.Contains(DeadlineOutcomes.OnTime), late = set.Contains(DeadlineOutcomes.Late), overdue = set.Contains(DeadlineOutcomes.Overdue),
+            pending = set.Contains(DeadlineOutcomes.Pending), closed = set.Contains(DeadlineOutcomes.Closed),
+            unknown = set.Contains(DeadlineOutcomes.Unknown), na = set.Contains(DeadlineOutcomes.NotApplicable);
+        return q.Where(x =>
+            (na && x.DeadlineStatus == "NOT_APPLICABLE")
+            || (unknown && x.DeadlineStatus != "NOT_APPLICABLE" && (x.DeadlineStatus != "KNOWN" || x.DueAtUtc == null))
+            || (x.DeadlineStatus == "KNOWN" && x.DueAtUtc != null && (
+                (onTime && x.DocumentsReadyAt != null && x.DocumentsReadyAt <= x.DueAtUtc)
+                || (late && x.DocumentsReadyAt != null && x.DocumentsReadyAt > x.DueAtUtc)
+                || (closed && x.DocumentsReadyAt == null && x.Status != "SUBMITTED" && x.Status != "UNDER_REVIEW" && x.Status != "NEED_REVISION")
+                || (x.DocumentsReadyAt == null && (x.Status == "SUBMITTED" || x.Status == "UNDER_REVIEW" || x.Status == "NEED_REVISION") && (
+                    (overdue && x.DueAtUtc < (x.DeadlinePausedAtUtc ?? now))
+                    || (pending && x.DueAtUtc >= (x.DeadlinePausedAtUtc ?? now)))))));
     }
 
     // Same rule as Analytics openOverdue: a pause started after the due time stays overdue.
