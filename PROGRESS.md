@@ -6572,3 +6572,17 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Deploy:** chỉ AIOCR; không cấu hình mới.
 - **Ghi chú kiểm thử FE:** chủ dự án nói nhóm sẽ tự test tay giao diện. Phiên FE trước đó để tạm `ai.dailyCitizenAssistPerUser = 5` trên Azure, cần IT_ADMIN khôi phục về mặc định (Về mặc định / `POST /api/v1/system/settings/ai.dailyCitizenAssistPerUser/reset`).
 - **Commit gợi ý:** `feat(aiocr): add AI usage summary with unique users, source and period` (AiUsageStats.cs riêng), `feat(aiocr): include usage summary in knowledge usage report`, `test(aiocr): cover AI usage summary`, `docs: document AI usage summary`.
+
+## DEPLOY-1213 — AI-USAGE-STATS-1213 lên Azure (AIOCR) — 2026-12-13 (UTC+07)
+
+- **Git:** chủ dự án duyệt "Push và deploy".
+  - 8 commit (2 feat, 1 test, 5 docs). `kha` ngang `origin` nên không rebase. Không có file nào ngoài danh sách bị đổi.
+  - Build Release `-warnaserror -m:1` 0/0, `dotnet test` 404/404. Push `kha` `a429c0d..2466183` (không force). `main`/`deploy` vẫn ở `a429c0d`.
+- **Image (local, clone sạch `kha` @ `2466183` tại `E:\wm-1213`, `core.longpaths=true`):** tag `usagestats-20261213-01`, digest `sha256:96b5bdc6a682a3066f455b30a3792d3d6a63594254d9b2cbb48d92a3749d0b42`.
+- **Trên Azure Cloud Shell:**
+  - Image cũ để rollback: `acrwardmate6ll4.azurecr.io/wardmate-aiocr@sha256:8ef032c3b5a5c656482ed0b82171f59bc84994ee3507e37a2de34082e59cbd85` (`syssettings-20261212-01`).
+  - `az containerapp update` → `Succeeded`.
+  - AIOCR `/health/ready` 200, Gateway `/health` 200; `GET /api/v1/ai/knowledge/usage` không token → 401.
+- **Không đổi:** cấu hình, migration, secret.
+- **Chưa kiểm:** chưa xem khối `summary` bằng tài khoản có `knowledge.manage`.
+- **Còn mở:** khóa `ai.dailyCitizenAssistPerUser` trên Azure vẫn là 5 (do phiên FE kiểm trước đó). IT_ADMIN cần gọi `POST /api/v1/system/settings/ai.dailyCitizenAssistPerUser/reset` để về mặc định 3. Phiên Deploy không tự đăng nhập. Thư mục tạm `E:\wm-1213` chưa xóa.
