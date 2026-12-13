@@ -21,6 +21,8 @@ public sealed class ApplicationComment
     public string FieldLabel { get; set; } = string.Empty;
     public string CommentText { get; set; } = string.Empty;
     public string Status { get; set; } = "OPEN";
+    // AI-REVIEW-COMMENT-01: OFFICER = cán bộ tự viết; AI_SUGGESTION = cán bộ thêm từ gợi ý AI (cán bộ vẫn là người gửi, chịu trách nhiệm).
+    public string Source { get; set; } = CommentSources.Officer;
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     // Set together only when the current assignee withdraws an OPEN comment; the text is kept as evidence.
@@ -33,4 +35,11 @@ public sealed class ApplicationComment
         if (Status != "OPEN") throw new InvalidOperationException("Chỉ rút được nhận xét OPEN.");
         Status = "WITHDRAWN"; WithdrawnBy = actor; WithdrawnAt = UpdatedAt = now; WithdrawReason = reason.Trim();
     }
+}
+
+public static class CommentSources
+{
+    public const string Officer = "OFFICER";
+    public const string AiSuggestion = "AI_SUGGESTION";
+    public static readonly string[] All = [Officer, AiSuggestion];
 }

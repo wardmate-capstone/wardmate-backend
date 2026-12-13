@@ -7,6 +7,7 @@ namespace WardMate.Services.ApplicationWorkflow.Application;
 public sealed class ReviewHandlers(IApplicationReviewStore store, TimeProvider clock) :
     IRequestHandler<AssignOfficerCommand, WorkflowResult<ReviewResultDto>>,
     IRequestHandler<AddApplicationCommentCommand, WorkflowResult<ReviewResultDto>>,
+    IRequestHandler<AddApplicationCommentsCommand, WorkflowResult<ReviewResultDto>>,
     IRequestHandler<RequestRevisionCommand, WorkflowResult<ReviewResultDto>>,
     IRequestHandler<WithdrawCommentCommand, WorkflowResult<ReviewResultDto>>,
     IRequestHandler<ResubmitApplicationCommand, WorkflowResult<ReviewResultDto>>,
@@ -41,24 +42,36 @@ public sealed class ReviewHandlers(IApplicationReviewStore store, TimeProvider c
         return Ok(a);
     }, ct);
 
-    public Task<WorkflowResult<ReviewResultDto>> Handle(AddApplicationCommentCommand r, CancellationToken ct) => store.Mutate(r.Id, a =>
+    public Task<WorkflowResult<ReviewResultDto>> Handle(AddApplicationCommentCommand r, CancellationToken ct) =>
+        store.Mutate(r.Id, a => AddComments(a, r.Actor, [r.Input]), ct);
+
+    // AI-REVIEW-COMMENT-01: thêm nhiều nhận xét trong một lần lưu; một mục sai thì không thêm mục nào.
+    public Task<WorkflowResult<ReviewResultDto>> Handle(AddApplicationCommentsCommand r, CancellationToken ct) =>
+        store.Mutate(r.Id, a => AddComments(a, r.Actor, r.Input.Comments), ct);
+
+    private WorkflowResult<ReviewResultDto> AddComments(ApplicationRecord a, ReviewActor actor, IReadOnlyList<AddCommentInput> inputs)
     {
-        if (!Assigned(a, r.Actor)) return Fail(403, "forbidden", "Chỉ cán bộ đang thụ lý được bắt lỗi hồ sơ.");
+        if (!Assigned(a, actor)) return Fail(403, "forbidden", "Chỉ cán bộ đang thụ lý được bắt lỗi hồ sơ.");
         if (a.Status != ApplicationStates.UnderReview) return Fail(409, "invalid_status", "Chỉ bắt lỗi hồ sơ đang UNDER_REVIEW.");
         var version = a.Versions.MaxBy(x => x.VersionNumber)!;
-        if (version.VersionNumber != r.Input.VersionNumber) return Fail(409, "version_conflict", "Phiên bản đã thay đổi. Vui lòng tải lại hồ sơ.");
-        var root = JsonNode.Parse(version.SnapshotData)!;
-        var validTarget = r.Input.TargetType == "FORM_FIELD"
-            ? ApplicationSnapshots.Flatten(root["formData"]).ContainsKey(r.Input.TargetId)
-            : Guid.TryParse(r.Input.TargetId, out var checklistId) && a.Checklists.Any(x => x.Id == checklistId);
-        if (!validTarget) return Fail(400, "invalid_target", "Ô dữ liệu hoặc mục checklist không có trong phiên bản hiện tại.");
+        if (inputs.Any(i => i.VersionNumber != version.VersionNumber)) return Fail(409, "version_conflict", "Phiên bản đã thay đổi. Vui lòng tải lại hồ sơ.");
+        var fields = ApplicationSnapshots.Flatten(JsonNode.Parse(version.SnapshotData)!["formData"]);
+        foreach (var input in inputs)
+        {
+            var validTarget = input.TargetType == "FORM_FIELD"
+                ? fields.ContainsKey(input.TargetId)
+                : Guid.TryParse(input.TargetId, out var checklistId) && a.Checklists.Any(x => x.Id == checklistId);
+            if (!validTarget) return Fail(400, "invalid_target", $"Ô dữ liệu hoặc mục checklist \"{input.FieldLabel}\" không có trong phiên bản hiện tại.");
+        }
         var now = Now;
-        a.Comments.Add(new() { ApplicationId = a.Id, ApplicationVersionId = version.Id, OfficerId = r.Actor.Id,
-            TargetType = r.Input.TargetType, TargetId = r.Input.TargetType == "CHECKLIST_ITEM" ? Guid.Parse(r.Input.TargetId).ToString() : r.Input.TargetId,
-            FieldLabel = r.Input.FieldLabel.Trim(), CommentText = r.Input.CommentText.Trim(), CreatedAt = now, UpdatedAt = now });
+        foreach (var input in inputs)
+            a.Comments.Add(new() { ApplicationId = a.Id, ApplicationVersionId = version.Id, OfficerId = actor.Id,
+                TargetType = input.TargetType, TargetId = input.TargetType == "CHECKLIST_ITEM" ? Guid.Parse(input.TargetId).ToString() : input.TargetId,
+                FieldLabel = input.FieldLabel.Trim(), CommentText = input.CommentText.Trim(), Source = input.Source ?? CommentSources.Officer,
+                CreatedAt = now, UpdatedAt = now });
         a.UpdatedAt = now;
         return Ok(a);
-    }, ct);
+    }
 
     // The current assignee may withdraw any OPEN comment of the current version, including one left by a previous officer
     // before TRANSFER/RELEASE, so readiness is not blocked by findings nobody owns any more. Text and author stay as evidence.

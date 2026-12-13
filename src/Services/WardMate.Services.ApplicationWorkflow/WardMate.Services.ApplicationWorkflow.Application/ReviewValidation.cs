@@ -16,11 +16,35 @@ public sealed class AddApplicationCommentValidator : AbstractValidator<AddApplic
         RuleFor(x => x.Input).NotNull().WithMessage("Nhận xét không được để trống.");
         When(x => x.Input is not null, () =>
         {
-            RuleFor(x => x.Input.VersionNumber).GreaterThan(0).WithMessage("Phiên bản phải lớn hơn 0.");
-            RuleFor(x => x.Input.TargetType).Must(x => x is "FORM_FIELD" or "CHECKLIST_ITEM").WithMessage("Loại mục phải là FORM_FIELD hoặc CHECKLIST_ITEM.");
-            RuleFor(x => x.Input.TargetId).NotEmpty().WithMessage("Mã mục không được trống.").MaximumLength(100).WithMessage("Mã mục tối đa 100 ký tự.");
-            RuleFor(x => x.Input.FieldLabel).NotEmpty().WithMessage("Tên hiển thị không được trống.").MaximumLength(10_000).WithMessage("Tên hiển thị tối đa 10.000 ký tự.");
-            RuleFor(x => x.Input.CommentText).NotEmpty().WithMessage("Nội dung nhận xét không được trống.").MaximumLength(4000).WithMessage("Nhận xét tối đa 4000 ký tự.");
+            RuleFor(x => x.Input).SetValidator(new CommentInputValidator());
+        });
+    }
+}
+public sealed class CommentInputValidator : AbstractValidator<AddCommentInput>
+{
+    public CommentInputValidator()
+    {
+        RuleFor(x => x.VersionNumber).GreaterThan(0).WithMessage("Phiên bản phải lớn hơn 0.");
+        RuleFor(x => x.TargetType).Must(x => x is "FORM_FIELD" or "CHECKLIST_ITEM").WithMessage("Loại mục phải là FORM_FIELD hoặc CHECKLIST_ITEM.");
+        RuleFor(x => x.TargetId).NotEmpty().WithMessage("Mã mục không được trống.").MaximumLength(100).WithMessage("Mã mục tối đa 100 ký tự.");
+        RuleFor(x => x.FieldLabel).NotEmpty().WithMessage("Tên hiển thị không được trống.").MaximumLength(10_000).WithMessage("Tên hiển thị tối đa 10.000 ký tự.");
+        RuleFor(x => x.CommentText).NotEmpty().WithMessage("Nội dung nhận xét không được trống.").MaximumLength(4000).WithMessage("Nhận xét tối đa 4000 ký tự.");
+        RuleFor(x => x.Source).Must(x => x is null or "OFFICER" or "AI_SUGGESTION").WithMessage("Nguồn nhận xét phải là OFFICER hoặc AI_SUGGESTION.");
+    }
+}
+// AI-REVIEW-COMMENT-01: tối đa 20 nhận xét mỗi lần.
+public sealed class AddApplicationCommentsValidator : AbstractValidator<AddApplicationCommentsCommand>
+{
+    public const int MaxComments = 20;
+    public AddApplicationCommentsValidator()
+    {
+        RuleFor(x => x.Id).NotEmpty().WithMessage("Mã hồ sơ không hợp lệ.");
+        RuleFor(x => x.Input).NotNull().WithMessage("Danh sách nhận xét không được để trống.");
+        When(x => x.Input is not null, () =>
+        {
+            RuleFor(x => x.Input.Comments).NotNull().NotEmpty().WithMessage("Cần ít nhất 1 nhận xét.")
+                .Must(c => c is null || c.Length <= MaxComments).WithMessage($"Tối đa {MaxComments} nhận xét mỗi lần.");
+            RuleForEach(x => x.Input.Comments).NotNull().WithMessage("Nhận xét không được để trống.").SetValidator(new CommentInputValidator());
         });
     }
 }

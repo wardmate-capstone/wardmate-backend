@@ -10,7 +10,9 @@ public sealed record ReviewActor(Guid Id, bool IsOfficer, string? WardCode = nul
     public bool CanReadWard => IsOfficer || IsManager;
     public bool CanMutate => IsOfficer && !IsManager;
 }
-public sealed record AddCommentInput(int VersionNumber, string TargetType, string TargetId, string FieldLabel, string CommentText);
+public sealed record AddCommentInput(int VersionNumber, string TargetType, string TargetId, string FieldLabel, string CommentText, string? Source = null);
+// AI-REVIEW-COMMENT-01: thêm nhiều nhận xét một lần (nút "Thêm tất cả" từ gợi ý AI); tất cả hoặc không gì cả.
+public sealed record AddCommentsInput(AddCommentInput[] Comments);
 public sealed record RequestRevisionInput(string Reason);
 public sealed record WithdrawCommentInput(string Reason);
 public sealed record ResubmitChecklistInput(Guid Id, string Status, string? FileUrl, string? Note);
@@ -19,11 +21,11 @@ public sealed record ReviewResultDto(ApplicationDto Application, Guid? AssignedO
 public sealed record VersionDto(Guid Id, int VersionNumber, Guid SubmittedBy, DateTime SubmittedAt, JsonElement SnapshotData);
 public sealed record CommentDto(Guid Id, Guid ApplicationVersionId, int VersionNumber, Guid OfficerId,
     string TargetType, string TargetId, string FieldLabel, string CommentText, string Status, DateTime CreatedAt, DateTime UpdatedAt,
-    Guid? WithdrawnBy = null, DateTime? WithdrawnAt = null, string? WithdrawReason = null);
+    Guid? WithdrawnBy = null, DateTime? WithdrawnAt = null, string? WithdrawReason = null, string Source = "OFFICER");
 public sealed record FieldDiffDto(string FieldKey, string FieldLabel, JsonNode? OldValue, JsonNode? NewValue,
     bool HasChanged, CommentDto[] AssociatedComments, bool OldExists, bool NewExists);
 public sealed record OfficerPendingInput(string? Status = null, Guid? ProcedureId = null,
-    DateTimeOffset? SubmittedFrom = null, DateTimeOffset? SubmittedTo = null, int Page = 1, int PageSize = 20, string? CategoryIds = null, string? Scope = null, string? Assignee = null, bool? Overdue = null, string? Sort = null);
+    DateTimeOffset? SubmittedFrom = null, DateTimeOffset? SubmittedTo = null, int Page = 1, int PageSize = 20, string? CategoryIds = null, string? Scope = null, string? Assignee = null, bool? Overdue = null, string? Sort = null, string? DeadlineOutcome = null);
 
 // Dùng cho GET /api/v1/officer/applications — trả toàn bộ hồ sơ phường (kể cả đã duyệt/từ chối)
 public sealed record OfficerListInput(
@@ -33,7 +35,7 @@ public sealed record OfficerListInput(
     DateTimeOffset? SubmittedFrom = null,
     DateTimeOffset? SubmittedTo = null,
     int Page = 1,
-    int PageSize = 20, string? CategoryIds = null, string? Scope = null, string? Assignee = null, bool? Overdue = null, string? Sort = null);
+    int PageSize = 20, string? CategoryIds = null, string? Scope = null, string? Assignee = null, bool? Overdue = null, string? Sort = null, string? DeadlineOutcome = null);
 
 // Manager workload board: officers absent from Officers have no active file.
 public sealed record OfficerWorkloadDto(Guid OfficerId, int ActiveCount, int OverdueCount);
@@ -46,6 +48,7 @@ public sealed record OfficerActivityPage(OfficerActivityDto[] Items, int Page, i
 
 public sealed record AssignOfficerCommand(ReviewActor Actor, Guid Id) : IRequest<WorkflowResult<ReviewResultDto>>;
 public sealed record AddApplicationCommentCommand(ReviewActor Actor, Guid Id, AddCommentInput Input) : IRequest<WorkflowResult<ReviewResultDto>>;
+public sealed record AddApplicationCommentsCommand(ReviewActor Actor, Guid Id, AddCommentsInput Input) : IRequest<WorkflowResult<ReviewResultDto>>;
 public sealed record WithdrawCommentCommand(ReviewActor Actor, Guid Id, Guid CommentId, WithdrawCommentInput Input) : IRequest<WorkflowResult<ReviewResultDto>>;
 public sealed record RequestRevisionCommand(ReviewActor Actor, Guid Id, RequestRevisionInput Input) : IRequest<WorkflowResult<ReviewResultDto>>;
 public sealed record ResubmitApplicationCommand(Guid UserId, Guid Id, ResubmitInput Input, string? ApplicantName = null) : IRequest<WorkflowResult<ReviewResultDto>>;
@@ -110,7 +113,7 @@ public static class ApplicationSnapshots
     }
     public static CommentDto ToDto(ApplicationComment c, IEnumerable<ApplicationVersion> versions) => new(c.Id,
         c.ApplicationVersionId, versions.Single(x => x.Id == c.ApplicationVersionId).VersionNumber, c.OfficerId,
-        c.TargetType, c.TargetId, c.FieldLabel, c.CommentText, c.Status, c.CreatedAt, c.UpdatedAt, c.WithdrawnBy, c.WithdrawnAt, c.WithdrawReason);
+        c.TargetType, c.TargetId, c.FieldLabel, c.CommentText, c.Status, c.CreatedAt, c.UpdatedAt, c.WithdrawnBy, c.WithdrawnAt, c.WithdrawReason, c.Source);
     public static FieldDiffDto[] Compare(ApplicationVersion from, ApplicationVersion to, CommentDto[] comments)
     {
         var oldFields = Fields(from.SnapshotData); var newFields = Fields(to.SnapshotData);

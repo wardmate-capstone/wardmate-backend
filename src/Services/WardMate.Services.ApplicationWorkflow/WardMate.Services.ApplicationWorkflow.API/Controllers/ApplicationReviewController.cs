@@ -85,6 +85,12 @@ public sealed class OfficerApplicationController(ISender sender) : ReviewControl
     public async Task<IActionResult> Comment(Guid id, AddCommentInput input, CancellationToken ct) =>
         Respond(await sender.Send(new AddApplicationCommentCommand(Actor, id, input), ct));
 
+    /// <summary>AI-REVIEW-COMMENT-01: thêm tối đa 20 nhận xét một lần (ví dụ "Thêm tất cả" từ gợi ý AI); một mục sai thì không thêm mục nào.</summary>
+    [HttpPost("{id:guid}/comments/batch"), RequestSizeLimit(256 * 1024), ProducesResponseType<ReviewResultDto>(200)]
+    [Authorize(Policy = "workflow.comments.write")]
+    public async Task<IActionResult> CommentBatch(Guid id, AddCommentsInput input, CancellationToken ct) =>
+        Respond(await sender.Send(new AddApplicationCommentsCommand(Actor, id, input), ct));
+
     /// <summary>Cán bộ đang thụ lý rút một nhận xét OPEN của phiên bản hiện tại (kể cả của cán bộ trước), bắt buộc lý do.</summary>
     [HttpPost("{id:guid}/comments/{commentId:guid}/withdraw"), RequestSizeLimit(4096), ProducesResponseType<ReviewResultDto>(200)]
     [Authorize(Policy = "workflow.comments.write")]
