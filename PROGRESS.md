@@ -6561,3 +6561,14 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
   - Chỉ có 1 giá trị Admin đặt từ trước: `analytics.lookbackDays=7`. Các khóa khác dùng mặc định như cũ, nên hành vi không đổi.
 - **Chưa kiểm:** chưa gọi bằng tài khoản IT_ADMIN (danh mục ~33 khóa, PUT/reset). Chưa thấy dịch vụ nhận giá trị mới sau 30 giây. FE theo `docs/fe-handoff-2026-12-12-admin-settings.md`.
 - **Hoàn tác cấu hình nếu cần:** `az containerapp update -n <app> --remove-env-vars RuntimeSettings__BaseUrl` (dịch vụ quay về cấu hình cũ) và đưa image về digest rollback ở bảng trên. Thư mục tạm `E:\wm-1212` chưa xóa.
+
+## AI-USAGE-STATS-1213 — Làm rõ số liệu sử dụng trợ lý AI — 2026-12-13 (UTC+07)
+
+- **Yêu cầu:** "Làm rõ số liệu sử dụng trợ lý AI. Phân biệt số người dùng duy nhất và tổng số lượt sử dụng, đồng thời nêu nguồn dữ liệu và kỳ thống kê."
+- **API:** `GET /api/v1/ai/knowledge/usage` thêm trường cuối `summary` (kỳ, múi giờ, mốc UTC, nguồn, tổng lượt/thành công/lỗi/bị từ chối, người dùng duy nhất, lượt đăng nhập/khách, riêng chat, theo chức năng, theo ngày, định nghĩa). Trường cũ giữ nguyên; không migration.
+- **File mới:** `src/Services/WardMate.Services.AIOCR/WardMate.Services.AIOCR.Application/AiUsageStats.cs`; `tests/WardMate.UnitTests/Aiocr/AiUsageStatsTests.cs`; `docs/fe-handoff-2026-12-13-ai-usage-stats.md`.
+- **File sửa:** `.../AIOCR.Application/AiUsageContracts.cs` (thêm `Summary`), `.../AIOCR.Infrastructure/AiUsageService.cs` (đọc 4 cột log, gọi `Summarize`); `docs/api-guide.md`, `docs/system-constraints.md`, `docs/CLAUDE_HANDOFF.md`.
+- **Kiểm tra local:** build Release `-warnaserror` 0/0; `dotnet test` 404/404 (2 ca mới: tách lượt/người/khách/bị từ chối/chat, theo chức năng và theo ngày không cộng dồn; kỳ theo ngày giờ VN, mốc UTC, nguồn, định nghĩa). Chưa chạy với Postgres thật.
+- **Deploy:** chỉ AIOCR; không cấu hình mới.
+- **Ghi chú kiểm thử FE:** chủ dự án nói nhóm sẽ tự test tay giao diện. Phiên FE trước đó để tạm `ai.dailyCitizenAssistPerUser = 5` trên Azure, cần IT_ADMIN khôi phục về mặc định (Về mặc định / `POST /api/v1/system/settings/ai.dailyCitizenAssistPerUser/reset`).
+- **Commit gợi ý:** `feat(aiocr): add AI usage summary with unique users, source and period` (AiUsageStats.cs riêng), `feat(aiocr): include usage summary in knowledge usage report`, `test(aiocr): cover AI usage summary`, `docs: document AI usage summary`.
