@@ -5530,3 +5530,37 @@ Body `{ "expectedVersion": 3, "reason": "Quay về mặc định" }`. Xóa giá 
 **Thay đổi phụ:** `GET .../leave-drafts/settings` trả `maxDocxBytes` theo `file.leaveAttachmentMaxMb`. Lỗi 413 PDF kiến thức nêu đúng số MB hiện hành. Lỗi ảnh đại diện quá lớn đổi thành "Ảnh vượt dung lượng tối đa cho phép.".
 
 **Nội bộ (không qua gateway):** `GET /internal/v1/system/settings` trên AnalyticsSystem, header `X-Analytics-Key` = `Analytics:ServiceKey`; trả `[{ "key", "value" }]` các khóa Admin đã đặt.
+
+## Làm rõ số liệu sử dụng trợ lý AI — 13/12/2026 (AI-USAGE-STATS-01)
+
+**Mục đích:** báo cáo `GET /api/v1/ai/knowledge/usage` trước đây chỉ có số lượt theo ngày, nên dễ hiểu nhầm "500 lượt" là "500 người". Nay có thêm khối `summary`: tách **tổng lượt sử dụng** và **số người dùng duy nhất**, ghi rõ **nguồn dữ liệu** và **kỳ thống kê**. Các trường cũ giữ nguyên.
+
+- **Ai dùng, gọi thế nào:** không đổi (PROCEDURE_MANAGER/IT_ADMIN có `knowledge.manage`; `from`/`to` theo ngày giờ Việt Nam, mặc định 7 ngày gần nhất, tối đa 93 ngày).
+- **200 thêm `summary`:**
+
+```jsonc
+"summary": {
+  "from": "2026-12-01", "to": "2026-12-07", "days": 7,
+  "timeZone": "UTC+07:00 (giờ Việt Nam)",
+  "periodStartUtc": "2026-11-30T17:00:00Z", "periodEndUtc": "2026-12-07T17:00:00Z",   // [start, end)
+  "dataSource": "Nhật ký gọi AI của dịch vụ AIOCR (bảng ai_request_logs)...",
+  "generatedAtUtc": "...",
+  "totalRequests": 128, "success": 120, "failed": 8, "rejected": 5,
+  "uniqueUsers": 23, "signedInRequests": 110, "guestRequests": 18,
+  "chatRequests": 90, "chatUniqueUsers": 17,
+  "byOperation": [{ "operation": "CITIZEN_ASSIST", "label": "Người dân nhờ AI rà soát hồ sơ", "requests": 12, "success": 11, "failed": 1, "rejected": 2, "uniqueUsers": 6, "guestRequests": 0 }],
+  "byDate": [{ "date": "2026-12-01", "requests": 20, "uniqueUsers": 7, "guestRequests": 3, "rejected": 0 }],
+  "definitions": [{ "field": "uniqueUsers", "meaning": "..." }]
+}
+```
+
+- **Cách tính (cũng trả trong `definitions` để FE hiện chú thích):**
+  - `totalRequests` = số lần AI thực sự được gọi (thành công + lỗi). Một người hỏi 5 lần tính 5.
+  - `uniqueUsers` = số tài khoản đã đăng nhập khác nhau có ít nhất 1 lượt (thành công hoặc lỗi). Một người hỏi 5 lần tính 1.
+  - `guestRequests` = lượt của khách chưa đăng nhập (chatbot công khai). Không lưu IP nên **không có số khách duy nhất**.
+  - `rejected` = lượt bị từ chối vì hết hạn mức; không gọi AI, không nằm trong `totalRequests` và `uniqueUsers`.
+  - `chatRequests`/`chatUniqueUsers` = riêng trợ lý hỏi đáp (CHAT + CHAT_RAG).
+  - Chỉ tính chức năng người dùng bấm (CHAT, CHAT_RAG, CCCD_EXTRACT, DOCUMENT_VERIFY, DOSSIER_ASSIST, CITIZEN_ASSIST, FORM_LINE_ASSIST); lượt tạo vector kho kiến thức không tính.
+  - **Không cộng `uniqueUsers` của các ngày hoặc các chức năng lại**: một người dùng 3 ngày xuất hiện ở cả 3 ngày nhưng chỉ tính 1 lần cho cả kỳ.
+- **Lỗi:** như cũ. **Không migration**: dùng bảng `ai_request_logs` có sẵn (đã có cột `UserId`).
+- **Dùng sai thường gặp:** lấy `days[].success` cộng lại rồi gọi là "số người dùng" → sai; dùng `summary.uniqueUsers`. So kỳ này với kỳ khác có độ dài khác nhau → so theo `days`.
