@@ -26,6 +26,14 @@ public sealed class MonthlySchedulesController(IMonthlySchedules schedules) : Re
     [HttpGet("schedules/{month}/preview"),Authorize(Policy="workflow.staffing.manage")]
     [ProducesResponseType(typeof(PreviewView),200)]
     public Task<IActionResult> Preview(DateOnly month,DateOnly? copyFrom,CancellationToken ct)=>Run(()=>schedules.Preview(Actor,month,copyFrom,ct));
+    [HttpPost("schedules/bulk-assign"),Authorize(Policy="workflow.staffing.manage")]
+    [ProducesResponseType(typeof(BulkScheduleResult),200)]
+    public Task<IActionResult> BulkAssign(BulkScheduleInput body,CancellationToken ct)
+    {
+        var auth = Request.Headers.Authorization.ToString();
+        var token = auth.Length > 7 ? auth[7..] : "";
+        return Run(()=>schedules.BulkAssign(Actor,body,token,ct));
+    }
     [HttpPut("schedules/{month}/draft"),Authorize(Policy="workflow.staffing.manage")]
     [ProducesResponseType(typeof(MonthlyRevisionView),200)]
     public Task<IActionResult> Draft(DateOnly month,ScheduleDraftInput body,CancellationToken ct)=>Run(()=>schedules.Draft(Actor,month,body,ct));
