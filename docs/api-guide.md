@@ -30,8 +30,9 @@
 | GET /schedules/{month} | Dùng ngày đầu tháng như 2026-12-01. Manager đọc ca chính thức, draft, nghỉ đã duyệt, ngày đóng cửa, xác nhận và baseFingerprint; cán bộ chỉ xem lịch của mình. |
 | GET /week-pattern | Manager đọc version và entries của mẫu tuần. Phiên bản 0 nếu phường chưa lưu. |
 | PUT /week-pattern | Manager gửi `{expectedVersion,entries:[{day,start,end,officerId}]}`; day theo .NET DayOfWeek (0 Chủ nhật), start/end là giờ địa phương. Tối đa 200 dòng. 409 thì tải lại. |
-| GET /schedules/{month}/preview | Manager xem trước ca từ mẫu tuần; thêm `copyFrom=2026-11-01` để sao chép theo ngày trong tháng. Trả slots, closures, conflicts, baseFingerprint; chưa ghi ca. |
-| PUT /schedules/{month}/draft | Manager gửi `{expectedVersion,baseFingerprint,slots,reason}`; mỗi slot có shiftId, officerId, startsAt, endsAt, shiftVersion. Dùng ID ổn định từ preview hoặc UUID mới khi thêm ca, giữ ID/version ca cũ. Gửi toàn bộ danh sách dự kiến; tối đa 500 ca. Ngày có ca bị thêm/sửa phải đủ tổng >= 8 giờ và tuần Thứ Hai–Chủ Nhật (UTC+7) không quá 48 giờ; ngày không sửa (ví dụ còn lại sau khi duyệt nghỉ 1 ca) được giữ nguyên. Ca cũ bị bỏ khỏi danh sách sẽ được hủy lúc công bố. |
+| GET /schedules/{month}/preview | Manager xem trước ca từ mẫu tuần; thêm `copyFrom=2026-11-01` để sao chép theo ngày trong tháng. Trả slots, closures, conflicts, baseFingerprint; chưa ghi ca (tối đa 2000 ca/tháng). |
+| POST /schedules/bulk-assign | Manager xếp lịch hàng loạt theo `year`, `month`, khung giờ 2 ca (`>= 8h/ngày`), `daysOfWeek` (mặc định T2–T6) và chọn tất cả (`applyToAllOfficers: true`) hoặc một số cán bộ (`officerIds`). Truyền `saveDraft: false` để xem trước bảng thống kê từng cán bộ, `saveDraft: true` để lưu thẳng vào bản nháp `DRAFT`. Xem chi tiết bên dưới. |
+| PUT /schedules/{month}/draft | Manager gửi `{expectedVersion,baseFingerprint,slots,reason}`; mỗi slot có shiftId, officerId, startsAt, endsAt, shiftVersion. Dùng ID ổn định từ preview hoặc UUID mới khi thêm ca, giữ ID/version ca cũ. Gửi toàn bộ danh sách dự kiến; tối đa 2000 ca. Ngày có ca bị thêm/sửa phải đủ tổng >= 8 giờ và tuần Thứ Hai–Chủ Nhật (UTC+7) không quá 48 giờ; ngày không sửa (ví dụ còn lại sau khi duyệt nghỉ 1 ca) được giữ nguyên. Ca cũ bị bỏ khỏi danh sách sẽ được hủy lúc công bố. |
 | POST /schedules/{month}/publish | JSON `{revisionId,expectedVersion,allowClosure,reason}`. Manager kiểm tra preview trước khi gửi. 200 khi cả đợt đã ghi; 409 nếu ca/nghỉ/phiên bản/xung đột giờ làm (8h/ngày, 48h/tuần) phát sinh, 422 khi cán bộ không đủ điều kiện. |
 | GET /schedules/{month}/history | Manager xem revision PUBLISHED và BASELINE của ca có sẵn lúc migrate. BASELINE có actorId rỗng (UUID toàn 0) vì không phải lần công bố của người dùng. |
 | POST /schedules/{month}/confirm | Cán bộ gửi `{fingerprint}` từ baseFingerprint của **lịch cá nhân**. Trả biên nhận; gửi lại cùng lịch không nhân đôi. 409 thì tải lại. |
@@ -5630,3 +5631,65 @@ Body `{ "expectedVersion": 3, "reason": "Quay về mặc định" }`. Xóa giá 
 - **Analytics:** con số "hoàn thành trễ" (`completedLate`) đã có từ trước và cùng quy tắc; để xem danh sách hồ sơ trễ, FE gọi danh sách cán bộ với `deadlineOutcome=LATE` (thêm `procedureId`, `assignee` để lọc theo thủ tục/cán bộ).
 
 **Triển khai:** Workflow cần migration `20261213151032_CommentSource` (thêm cột `source` vào `application_comments`, mặc định `OFFICER`). AIOCR không migration.
+
+## Xếp lịch làm việc hàng loạt theo tháng (`BULK-SCHEDULE-1214`) — 14/12/2026
+
+### `POST /api/v1/staffing/schedules/bulk-assign`
+
+- **Mục đích:** Cho phép Manager xếp tự động 2 ca làm mỗi ngày cho cả tháng theo năm, tùy chỉnh giờ của từng ca và áp dụng cho toàn bộ cán bộ trong phường hoặc danh sách cán bộ được chọn; chỉ điền thêm vào các ngày còn trống, giữ nguyên lịch chính thức và bản nháp hiện có.
+- **Ai dùng:** Chỉ `MANAGER` có quyền `workflow.staffing.manage` (phạm vi đúng phường `WardCode` của mình).
+- **Khi nào & cách gọi:**
+  - **Bước xem trước (trên modal trước khi lưu):** gọi với `"saveDraft": false` mỗi khi Manager đổi tháng/năm, đổi giờ 2 ca hoặc thay đổi danh sách cán bộ để nhận bảng thống kê từng người (`addedDays`, `addedShifts`, `skippedDays`, `statusText`) và `baseFingerprint` / `currentDraftVersion`.
+  - **Bước lưu bản nháp (bấm "Lưu bản nháp"):** gọi lại endpoint này với `"saveDraft": true`, truyền `expectedVersion` (bằng `currentDraftVersion` nhận từ preview/month) và tùy chọn `baseFingerprint`. Sau khi lưu thành công `DRAFT`, Manager gọi tiếp `POST /api/v1/staffing/schedules/{month}/publish` để công bố chính thức.
+  - **Chọn cán bộ:** mặc định `applyToAllOfficers: true` (hoặc bỏ trống cả `applyToAllOfficers` và `officerIds`) sẽ tự động lấy tất cả cán bộ `FRONT_DESK_OFFICER` đang hoạt động (`IsActive = true`, không phải `MANAGER`) thuộc phường từ IAM. Khi muốn chọn một số cán bộ cụ thể, truyền `"applyToAllOfficers": false` kèm `"officerIds": ["uuid-1", "uuid-2"]`.
+- **Body mẫu:**
+  ```json
+  {
+    "year": 2026,
+    "month": 12,
+    "shifts": [
+      { "start": "07:30", "end": "11:30" },
+      { "start": "13:00", "end": "17:00" }
+    ],
+    "daysOfWeek": [1, 2, 3, 4, 5],
+    "applyToAllOfficers": true,
+    "officerIds": [],
+    "saveDraft": false,
+    "expectedVersion": 0,
+    "baseFingerprint": "HEX_SHA256...",
+    "reason": "Xếp lịch hàng loạt tháng 12/2026"
+  }
+  ```
+  - `daysOfWeek` dùng giá trị `DayOfWeek` của .NET (`0` = Chủ nhật, `1..6` = Thứ Hai..Thứ Bảy); bỏ trống mặc định `[1, 2, 3, 4, 5]` (Thứ Hai–Thứ Sáu).
+  - `reason` không bắt buộc; nếu bỏ trống khi `saveDraft: true` hệ thống tự gán `"Xếp lịch hàng loạt tháng MM/yyyy"`.
+- **Kết quả thành công `200 OK`:**
+  ```json
+  {
+    "month": "2026-12-01",
+    "baseFingerprint": "...",
+    "currentDraftVersion": 1,
+    "totalAddedDays": 22,
+    "totalAddedShifts": 44,
+    "officerSummaries": [
+      {
+        "officerId": "uuid",
+        "fullName": "Nguyen Van A",
+        "addedDays": 22,
+        "addedShifts": 44,
+        "skippedDays": 0,
+        "statusText": "Đã xếp 22 ngày (44 ca)"
+      }
+    ],
+    "slots": [],
+    "closures": ["2026-12-25"],
+    "draft": null
+  }
+  ```
+  - Khi `saveDraft: true`, trường `draft` chứa đối tượng `MonthlyRevisionView` đã lưu (`status = "DRAFT"`).
+  - Ngày đã có ca (trong lịch chính thức hoặc bản `DRAFT` khớp `baseFingerprint` hiện tại), ngày trùng đơn nghỉ phép đã duyệt (`APPROVED`), ngày đóng cửa (`CalendarClosures`), ngày quá khứ hoặc ngày khiến tổng tuần Thứ Hai–Chủ Nhật (`UTC+07:00`) vượt `48 giờ` sẽ được tự động bỏ qua (tăng `skippedDays`, hiển thị lý do ở `statusText` như `"Không thêm: đã có lịch hoặc nghỉ"` hoặc `"Không thêm: đã đủ 48 giờ/tuần"`).
+- **Lỗi thường gặp & cách khắc phục:**
+  - `400 schedule.invalid_month` / `invalid_shifts` / `invalid_shift_time` / `shift_overlap` / `daily_hours_insufficient` / `invalid_days` / `no_officers_selected` / `invalid_officers` / `batch_limit`: kiểm tra năm (`2000–2099`), tháng (`1–12`), đúng 2 ca không chồng chéo trong ngày và tổng thời lượng 2 ca `>= 8 giờ`, chọn ít nhất 1 cán bộ khi `applyToAllOfficers = false`, tổng số ca trong tháng `<= 2000`.
+  - `403 schedule.forbidden`: người dùng không phải `MANAGER` hoặc thiếu `workflow.staffing.manage`.
+  - `409 schedule.changed` / `schedule.no_slots_added` / `schedule.conflicts`: lịch chính thức hoặc `DRAFT` đã thay đổi (tải lại tháng/preview để lấy `expectedVersion` và `baseFingerprint` mới), hoặc tất cả các ngày đều đã có lịch/nghỉ không thêm được ca nào khi bấm lưu.
+  - `422 schedule.officer_ineligible` / `schedule.no_eligible_officers`: có cán bộ không hoạt động, sai phường hoặc phường chưa có cán bộ đủ điều kiện.
+  - `503 schedule.iam_unavailable`: không lấy được danh sách cán bộ từ IAM; thử lại sau và không báo đã lưu.

@@ -3,6 +3,18 @@
 
 # WardMate — Nhật ký phát triển
 
+## BULK-SCHEDULE-1214 — API xếp lịch hàng loạt cho cán bộ theo tháng/năm & khung 2 ca | 2026-12-14 18:29 (Asia/Saigon)
+
+- **Phạm vi:** Thêm API `POST /api/v1/staffing/schedules/bulk-assign` trong `WardMate.Services.ApplicationWorkflow` cho phép Manager chọn tháng/năm, thời gian 2 ca trong ngày (`>= 8 giờ`), ngày làm việc trong tuần (mặc định T2–T6) và chọn tất cả hoặc một số cán bộ thuộc phường để tự động điền thêm vào các ngày trống.
+- **File thêm / sửa:**
+  - `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/MonthlyScheduleContracts.cs`: thêm `BulkShiftWindow`, `BulkScheduleInput`, `BulkOfficerSummary`, `BulkScheduleResult`, `IMonthlySchedules.BulkAssign`.
+  - `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Infrastructure/MonthlyScheduleService.cs`: triển khai `BulkAssign` (`saveDraft: false` xem trước bảng thống kê từng cán bộ, `saveDraft: true` lưu bản nháp `DRAFT` giữ nguyên các ca `DRAFT` + `Official` đang có), bỏ qua ngày đã có lịch/nghỉ `APPROVED`/đóng cửa/quá khứ/vượt 48h tuần; nâng `MaxMonthlySlots` từ `500` lên `2000` cho `Preview`, `Draft` và `BulkAssign`.
+  - `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.API/Controllers/MonthlySchedulesController.cs`: thêm route `[HttpPost("schedules/bulk-assign")]` (policy `workflow.staffing.manage`).
+  - `tests/WardMate.UnitTests/Workflow/BulkMonthlyScheduleTests.cs`: thêm 5 unit test cho luồng bulk schedule.
+  - `docs/api-guide.md`, `docs/system-constraints.md` (`WF-WS-12`).
+- **Build & Test:** `dotnet build WardMate.sln -c Release -warnaserror --no-restore --disable-build-servers -m:1` đạt **0 Warning(s), 0 Error(s)**; `dotnet test WardMate.sln -c Release --no-build --disable-build-servers -m:1` đạt **417/417 PASS** (mức unit test với EF InMemory DB và fake IAM directory; chưa chạy live DB/HTTP/Azure deploy).
+- **Lưu ý FE:** Dùng cùng `POST /api/v1/staffing/schedules/bulk-assign` cho cả preview (`saveDraft: false`) lẫn nút *Lưu bản nháp* (`saveDraft: true` + `expectedVersion`/`baseFingerprint` từ preview). `officerSummaries[]` trả `addedDays`, `addedShifts`, `skippedDays`, `statusText` (`"Không thêm: đã có lịch hoặc nghỉ"`, `"Không thêm: đã đủ 48 giờ/tuần"`, ...). Không cần chạy SQL/migration mới.
+
 ## DEPLOY-AZURE-1211 — Deploy AnalyticsSystem & ApplicationWorkflow (LEAVE-QUOTA-AND-HOLIDAY-NOTICE-1211) lên Azure | 2026-12-11 23:25 (Asia/Saigon)
 
 - **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `616ba07`, đã rebase sạch lên AIOCR `f8da62d`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, rollout theo thứ tự `AnalyticsSystem` → `ApplicationWorkflow` (sau khi chủ dự án đã chạy `docs/sql/workflow-leave-quotas-and-holiday-notices.sql` trên Supabase `wardmate-db`).
