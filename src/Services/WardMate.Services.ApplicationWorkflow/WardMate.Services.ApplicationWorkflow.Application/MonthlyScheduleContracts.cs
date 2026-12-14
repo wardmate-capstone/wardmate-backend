@@ -16,12 +16,42 @@ public sealed record MonthlyView(DateOnly Month,ScheduleSlot[] Slots,string Base
     ScheduleLeaveView[] Leaves,ScheduleClosureView[] Closures,ScheduleReceiptView[] Confirmations);
 public sealed record WeekView(int Version,WeekEntry[] Entries);
 public sealed record PreviewView(DateOnly Month,ScheduleSlot[] Slots,DateOnly[] Closures,List<string> Conflicts,string BaseFingerprint);
+public sealed record BulkShiftWindow(TimeOnly Start, TimeOnly End);
+public sealed record BulkScheduleInput(
+    int Year,
+    int Month,
+    BulkShiftWindow[] Shifts,
+    DayOfWeek[]? DaysOfWeek = null,
+    bool? ApplyToAllOfficers = null,
+    Guid[]? OfficerIds = null,
+    bool SaveDraft = false,
+    int ExpectedVersion = 0,
+    string? BaseFingerprint = null,
+    string? Reason = null);
+public sealed record BulkOfficerSummary(
+    Guid OfficerId,
+    string? FullName,
+    int AddedDays,
+    int AddedShifts,
+    int SkippedDays,
+    string StatusText);
+public sealed record BulkScheduleResult(
+    DateOnly Month,
+    string BaseFingerprint,
+    int CurrentDraftVersion,
+    int TotalAddedDays,
+    int TotalAddedShifts,
+    BulkOfficerSummary[] OfficerSummaries,
+    ScheduleSlot[] Slots,
+    DateOnly[] Closures,
+    MonthlyRevisionView? Draft);
 public sealed record ChangePage(WardMate.Services.ApplicationWorkflow.Domain.ShiftChangeRequest[] Items,int Page,int PageSize,int Total);
 public interface IMonthlySchedules
 {
     Task<WorkflowResult<object>> Month(ReviewActor actor, DateOnly month, CancellationToken ct);
     Task<WorkflowResult<object>> Week(ReviewActor actor, WeekEdit? edit, CancellationToken ct);
     Task<WorkflowResult<object>> Preview(ReviewActor actor, DateOnly month, DateOnly? copyFrom, CancellationToken ct);
+    Task<WorkflowResult<object>> BulkAssign(ReviewActor actor, BulkScheduleInput input, string token, CancellationToken ct);
     Task<WorkflowResult<object>> Draft(ReviewActor actor, DateOnly month, ScheduleDraftInput input, CancellationToken ct);
     Task<WorkflowResult<object>> Publish(ReviewActor actor, DateOnly month, PublishSchedule input, string token, CancellationToken ct);
     Task<WorkflowResult<object>> History(ReviewActor actor, DateOnly month, CancellationToken ct);

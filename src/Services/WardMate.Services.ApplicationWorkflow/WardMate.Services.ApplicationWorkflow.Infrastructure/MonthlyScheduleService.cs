@@ -8,6 +8,7 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure;
 
 public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider clock, IDispatchDirectory directory) : IMonthlySchedules
 {
+    public const int MaxMonthlySlots = 2000;
     private static readonly TimeSpan Zone = TimeSpan.FromHours(7);
     private static WorkflowResult<object> Ok(object value) => WorkflowResult<object>.Ok(value);
     private static WorkflowResult<object> Fail(int status,string code,string message) => WorkflowResult<object>.Fail(status,"schedule."+code,message);
@@ -101,9 +102,292 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
                     Generate(e.OfficerId,Utc(day,e.Start),Utc(e.End<=e.Start?day.AddDays(1):day,e.End));
         }
         var slots=current.Concat(generated).ToArray();
-        if(slots.Length>500) return Fail(400,"batch_limit","Mỗi tháng tối đa 500 ca.");
+        if(slots.Length>MaxMonthlySlots) return Fail(400,"batch_limit",$"Mỗi tháng tối đa {MaxMonthlySlots} ca.");
         var conflicts=await Conflicts(a.WardCode!,month,slots,current,ct);
         return Ok(new PreviewView(month,slots,closures,conflicts,Fingerprint(current)));
+    }
+    public async Task<WorkflowResult<object>> BulkAssign(ReviewActor a, BulkScheduleInput input, string token, CancellationToken ct)
+    {
+        if (!Manager(a)) return Forbidden();
+        var (validated, inputError) = ValidateBulkInput(input);
+        if (inputError is not null) return inputError;
+
+        var allOfficers = await directory.Officers(token, ct);
+        var (targets, targetError) = ResolveBulkOfficers(allOfficers, a.WardCode!, input);
+        if (targetError is not null) return targetError;
+
+        await using var tx = input.SaveDraft ? await db.Database.BeginTransactionAsync(ct) : null;
+        if (input.SaveDraft) await StaffingLocks.Ward(db, a.WardCode!, ct);
+
+        var ward = a.WardCode!;
+        var month = validated.Month;
+        var currentOfficial = (await Official(ward, month).AsNoTracking().ToArrayAsync(ct)).Select(Slot).ToArray();
+        var signature = Fingerprint(currentOfficial);
+        var existingDraft = input.SaveDraft
+            ? await db.ScheduleRevisions.SingleOrDefaultAsync(x => x.WardCode == ward && x.Month == month && x.Status == "DRAFT", ct)
+            : await db.ScheduleRevisions.AsNoTracking().SingleOrDefaultAsync(x => x.WardCode == ward && x.Month == month && x.Status == "DRAFT", ct);
+        var currentDraftVersion = existingDraft?.Version ?? 0;
+
+        if (input.SaveDraft)
+        {
+            if (currentDraftVersion != input.ExpectedVersion) return Conflict();
+            if (!string.IsNullOrWhiteSpace(input.BaseFingerprint) && !string.Equals(signature, input.BaseFingerprint, StringComparison.Ordinal))
+                return Conflict();
+        }
+
+        var baseSlots = existingDraft is not null && string.Equals(existingDraft.BaseFingerprint, signature, StringComparison.Ordinal)
+            ? Slots(existingDraft)
+            : currentOfficial;
+
+        var closures = await db.CalendarClosures.AsNoTracking()
+            .Where(x => (x.WardCode == ward || x.WardCode == null) && x.CancelledAtUtc == null && x.ClosureDate >= month && x.ClosureDate < month.AddMonths(1))
+            .Select(x => x.ClosureDate).Distinct().OrderBy(x => x).ToArrayAsync(ct);
+
+        var (firstWeekStart, lastWeekEnd) = BoundaryWeeks(month);
+        var outside = await db.Shifts.AsNoTracking()
+            .Where(x => x.WardCode == ward && x.CancelledAtUtc == null &&
+                (x.StartsAtUtc < Utc(month, default) || x.StartsAtUtc >= Utc(month.AddMonths(1), default)) &&
+                x.EndsAtUtc > Utc(firstWeekStart, default) && x.StartsAtUtc < Utc(lastWeekEnd, default))
+            .ToArrayAsync(ct);
+
+        var leaves = await db.Leaves.AsNoTracking()
+            .Where(x => x.WardCode == ward && x.Status == "APPROVED" &&
+                x.EndsAtUtc > Utc(month, default) && x.StartsAtUtc < Utc(month.AddMonths(1).AddDays(1), default))
+            .ToArrayAsync(ct);
+
+        var candidateDays = BuildValidBulkDays(month, validated.ActiveDays, validated.Shifts, closures);
+        var workingSlots = new List<ScheduleSlot>(baseSlots);
+        var summaries = new List<BulkOfficerSummary>(targets.Length);
+        var totalAddedDays = 0;
+        var totalAddedShifts = 0;
+
+        foreach (var officer in targets)
+        {
+            var officerIntervals = workingSlots
+                .Where(s => s.OfficerId == officer.Id)
+                .Select(s => new ShiftDurationRules.Interval(s.ShiftId, s.OfficerId, s.StartsAt.UtcDateTime, s.EndsAt.UtcDateTime))
+                .Concat(outside.Where(o => o.OfficerId == officer.Id)
+                    .Select(o => new ShiftDurationRules.Interval(o.Id, o.OfficerId, o.StartsAtUtc, o.EndsAtUtc)))
+                .ToList();
+            var existingDays = workingSlots
+                .Where(s => s.OfficerId == officer.Id)
+                .Select(s => LocalDay(s.StartsAt))
+                .ToHashSet();
+            var officerLeaves = leaves.Where(l => l.OfficerId == officer.Id).ToArray();
+
+            var addedDays = 0;
+            var addedShifts = 0;
+            var skippedConflictDays = 0;
+            var skippedWeeklyLimitDays = 0;
+
+            foreach (var day in candidateDays)
+            {
+                var shift1Start = Utc(day, validated.Shifts[0].Start);
+                var shift1End = Utc(day, validated.Shifts[0].End);
+                var shift2Start = Utc(day, validated.Shifts[1].Start);
+                var shift2End = Utc(day, validated.Shifts[1].End);
+
+                var hasConflict = existingDays.Contains(day) || officerLeaves.Any(l =>
+                    (l.StartsAtUtc < shift1End && l.EndsAtUtc > shift1Start) ||
+                    (l.StartsAtUtc < shift2End && l.EndsAtUtc > shift2Start));
+                if (hasConflict)
+                {
+                    skippedConflictDays++;
+                    continue;
+                }
+
+                var newIntervals = new[]
+                {
+                    new ShiftDurationRules.Interval(Guid.NewGuid(), officer.Id, shift1Start, shift1End),
+                    new ShiftDurationRules.Interval(Guid.NewGuid(), officer.Id, shift2Start, shift2End)
+                };
+
+                if (ShiftDurationRules.CheckWeeklyMaximum(officerIntervals.Concat(newIntervals), [ShiftDurationRules.WeekStart(day)]) is not null)
+                {
+                    skippedWeeklyLimitDays++;
+                    continue;
+                }
+
+                if (workingSlots.Count + newIntervals.Length > MaxMonthlySlots)
+                    return Fail(400, "batch_limit", $"Mỗi tháng tối đa {MaxMonthlySlots} ca.");
+
+                foreach (var interval in newIntervals)
+                {
+                    workingSlots.Add(new ScheduleSlot(interval.ShiftId, officer.Id, new DateTimeOffset(interval.StartsAtUtc, TimeSpan.Zero), new DateTimeOffset(interval.EndsAtUtc, TimeSpan.Zero)));
+                    officerIntervals.Add(interval);
+                }
+
+                existingDays.Add(day);
+                addedDays++;
+                addedShifts += newIntervals.Length;
+            }
+
+            totalAddedDays += addedDays;
+            totalAddedShifts += addedShifts;
+            summaries.Add(new BulkOfficerSummary(
+                officer.Id,
+                officer.FullName,
+                addedDays,
+                addedShifts,
+                skippedConflictDays + skippedWeeklyLimitDays,
+                FormatBulkOfficerStatus(addedDays, addedShifts, skippedConflictDays, skippedWeeklyLimitDays)));
+        }
+
+        var workingSlotsArray = workingSlots.ToArray();
+        MonthlyRevisionView? savedDraft = null;
+
+        if (input.SaveDraft)
+        {
+            if (totalAddedShifts == 0)
+                return Fail(409, "no_slots_added", "Không có ngày trống phù hợp để thêm ca cho các cán bộ đã chọn.");
+
+            var errors = await Conflicts(ward, month, workingSlotsArray, currentOfficial, ct);
+            if (errors.Count != 0)
+                return WorkflowResult<object>.Fail(409, "schedule.conflicts", "Cần sửa các ca bị xung đột.", errors.ToArray());
+
+            if (existingDraft is null)
+            {
+                existingDraft = new ScheduleRevision { WardCode = ward, Month = month, Version = 0 };
+                db.ScheduleRevisions.Add(existingDraft);
+            }
+
+            existingDraft.ActorId = a.Id;
+            existingDraft.Reason = validated.Reason;
+            existingDraft.BaseFingerprint = signature;
+            existingDraft.Version++;
+            existingDraft.SlotsJson = JsonSerializer.Serialize(workingSlotsArray);
+            await db.SaveChangesAsync(ct);
+            await tx!.CommitAsync(ct);
+
+            savedDraft = Revision(existingDraft);
+            currentDraftVersion = existingDraft.Version;
+        }
+
+        return Ok(new BulkScheduleResult(
+            month,
+            signature,
+            currentDraftVersion,
+            totalAddedDays,
+            totalAddedShifts,
+            summaries.ToArray(),
+            workingSlotsArray,
+            closures,
+            savedDraft));
+    }
+
+    private static (DateOnly FirstWeekStart, DateOnly LastWeekEnd) BoundaryWeeks(DateOnly month) =>
+        (ShiftDurationRules.WeekStart(month), ShiftDurationRules.WeekStart(month.AddMonths(1).AddDays(-1)).AddDays(7));
+
+    private ((DateOnly Month, BulkShiftWindow[] Shifts, HashSet<DayOfWeek> ActiveDays, string Reason) Value, WorkflowResult<object>? Error) ValidateBulkInput(BulkScheduleInput? input)
+    {
+        if (input is null || input.Year is < 2000 or > 2099 || input.Month is < 1 or > 12)
+            return (default, Fail(400, "invalid_month", "Năm phải từ 2000–2099 và tháng phải từ 1–12."));
+
+        var month = new DateOnly(input.Year, input.Month, 1);
+        if (input.Shifts is null || input.Shifts.Length != ShiftDurationRules.MaxDailyShifts || input.Shifts.Any(s => s is null))
+            return (default, Fail(400, "invalid_shifts", $"Cần cấu hình đúng {ShiftDurationRules.MaxDailyShifts} ca làm việc mỗi ngày."));
+
+        if (input.Shifts.Any(s => s.End <= s.Start))
+            return (default, Fail(400, "invalid_shift_time", "Giờ kết thúc của mỗi ca phải lớn hơn giờ bắt đầu trong ngày."));
+
+        var ordered = input.Shifts.OrderBy(s => s.Start).ToArray();
+        if (ordered[0].End > ordered[1].Start)
+            return (default, Fail(400, "shift_overlap", "Thời gian của 2 ca không được chồng chéo lên nhau."));
+
+        var totalDuration = (ordered[0].End - ordered[0].Start) + (ordered[1].End - ordered[1].Start);
+        if (totalDuration < ShiftDurationRules.MinimumDailyDuration)
+            return (default, Fail(400, "daily_hours_insufficient", "Tổng thời lượng của 2 ca phải đạt tối thiểu 8 giờ mỗi ngày."));
+
+        HashSet<DayOfWeek> activeDays;
+        if (input.DaysOfWeek is null || input.DaysOfWeek.Length == 0)
+        {
+            activeDays = [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday];
+        }
+        else
+        {
+            if (input.DaysOfWeek.Any(d => !Enum.IsDefined(d)))
+                return (default, Fail(400, "invalid_days", "Danh sách ngày làm việc trong tuần không hợp lệ."));
+            activeDays = input.DaysOfWeek.ToHashSet();
+        }
+
+        if (input.ApplyToAllOfficers == false && (input.OfficerIds is null || input.OfficerIds.Length == 0))
+            return (default, Fail(400, "no_officers_selected", "Vui lòng chọn ít nhất một cán bộ để xếp lịch."));
+
+        if (input.OfficerIds is not null && input.OfficerIds.Any(id => id == Guid.Empty))
+            return (default, Fail(400, "invalid_officers", "Mã cán bộ không hợp lệ."));
+
+        var reason = string.IsNullOrWhiteSpace(input.Reason)
+            ? $"Xếp lịch hàng loạt tháng {input.Month:D2}/{input.Year}"
+            : input.Reason.Trim();
+        if (reason.Length > 2000)
+            return (default, Fail(400, "invalid_input", "Lý do không được vượt quá 2000 ký tự."));
+
+        return ((month, ordered, activeDays, reason), null);
+    }
+
+    private static (DispatchOfficer[] Targets, WorkflowResult<object>? Error) ResolveBulkOfficers(
+        DispatchOfficer[] allOfficers,
+        string ward,
+        BulkScheduleInput input)
+    {
+        var eligible = allOfficers
+            .Where(o => Eligible(o, ward))
+            .OrderBy(o => o.FullName ?? "", StringComparer.OrdinalIgnoreCase)
+            .ThenBy(o => o.Id)
+            .ToArray();
+
+        var selectAll = input.ApplyToAllOfficers ?? (input.OfficerIds is null || input.OfficerIds.Length == 0);
+        if (selectAll)
+        {
+            return eligible.Length == 0
+                ? ([], Fail(422, "no_eligible_officers", "Phường chưa có cán bộ đủ điều kiện để xếp lịch."))
+                : (eligible, null);
+        }
+
+        var eligibleMap = eligible.ToDictionary(o => o.Id);
+        var requested = input.OfficerIds!.Distinct().ToArray();
+        var resolved = new List<DispatchOfficer>(requested.Length);
+        foreach (var id in requested)
+        {
+            if (!eligibleMap.TryGetValue(id, out var officer))
+                return ([], Fail(422, "officer_ineligible", "Có cán bộ không thuộc phường hoặc không đủ điều kiện xếp lịch."));
+            resolved.Add(officer);
+        }
+
+        return (resolved.ToArray(), null);
+    }
+
+    private List<DateOnly> BuildValidBulkDays(
+        DateOnly month,
+        HashSet<DayOfWeek> activeDays,
+        BulkShiftWindow[] orderedShifts,
+        DateOnly[] closures)
+    {
+        var result = new List<DateOnly>();
+        for (var day = month; day < month.AddMonths(1); day = day.AddDays(1))
+        {
+            if (!activeDays.Contains(day.DayOfWeek)) continue;
+            var firstStart = Utc(day, orderedShifts[0].Start);
+            var secondEnd = Utc(day, orderedShifts[1].End);
+            if (firstStart <= Now || ClosureHit(firstStart, secondEnd, closures)) continue;
+            result.Add(day);
+        }
+        return result;
+    }
+
+    private static string FormatBulkOfficerStatus(int addedDays, int addedShifts, int skippedConflictDays, int skippedWeeklyLimitDays)
+    {
+        if (addedDays == 0)
+        {
+            if (skippedConflictDays > 0) return "Không thêm: đã có lịch hoặc nghỉ";
+            if (skippedWeeklyLimitDays > 0) return "Không thêm: đã đủ 48 giờ/tuần";
+            return "Không có ngày trống phù hợp trong tháng";
+        }
+
+        var skippedTotal = skippedConflictDays + skippedWeeklyLimitDays;
+        return skippedTotal > 0
+            ? $"Đã xếp {addedDays} ngày ({addedShifts} ca), bỏ qua {skippedTotal} ngày"
+            : $"Đã xếp {addedDays} ngày ({addedShifts} ca)";
     }
     private static bool ClosureHit(DateTime start,DateTime end,IEnumerable<DateOnly> closures)=>
         closures.Any(day=>start<Utc(day.AddDays(1)) && end>Utc(day));
@@ -193,7 +477,7 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
     public async Task<WorkflowResult<object>> Draft(ReviewActor a,DateOnly month,ScheduleDraftInput input,CancellationToken ct)
     {
         if(!Manager(a)) return Forbidden();
-        if(!ValidMonth(month) || input.Slots==null || input.Slots.Length>500 || !Reason(input.Reason)) return Fail(400,"invalid_input","Kiểm tra tháng, lý do và số lượng ca.");
+        if(!ValidMonth(month) || input.Slots==null || input.Slots.Length>MaxMonthlySlots || !Reason(input.Reason)) return Fail(400,"invalid_input","Kiểm tra tháng, lý do và số lượng ca.");
         await using var tx=await db.Database.BeginTransactionAsync(ct); await StaffingLocks.Ward(db,a.WardCode!,ct);
         var current=(await Official(a.WardCode!,month).AsNoTracking().ToArrayAsync(ct)).Select(Slot).ToArray();
         var signature=Fingerprint(current);
