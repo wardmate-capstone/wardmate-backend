@@ -3,6 +3,19 @@
 
 # WardMate — Nhật ký phát triển
 
+## DEPLOY-AZURE-1214 — Deploy ApplicationWorkflow (BULK-SCHEDULE-1214) lên Azure | 2026-12-14 18:47 (Asia/Saigon)
+
+- **Nguồn build:** Bản clone mới `https://github.com/wardmate-capstone/wardmate-backend.git` nhánh `kha` (commit `cd91ff7`), build bằng Docker Desktop cục bộ, push lên `acrwardmate6ll4.azurecr.io`, cập nhật `wardmate-application-workflow` trên `rg-wardmate` theo `docs/antigravity-azure-runbook.md` (không có migration/SQL mới).
+- **Chi tiết service đã deploy:**
+  - `wardmate-application-workflow`
+    - Tag mới: `workflow-20261214-01`
+    - Digest: `sha256:901fb76d7233f84cd103d7bd3bc3b4b53951f5c1e586890122f7848176412fca`
+    - Image cũ (rollback): `acrwardmate6ll4.azurecr.io/wardmate-application-workflow@sha256:d094294f2d7fb266c897712af4f39a6db76b55024f3847479455c37d71528188`
+    - Trạng thái: `Succeeded`, Revision `wardmate-application-workflow--latest` (`Active: True`, `Healthy`, `Running`)
+    - `/api/application-workflow/health/ready` → **HTTP 200** (`database: Healthy (reachable)`, `rabbitmq: Healthy (connected)`)
+    - Probe Gateway không token `POST /api/v1/staffing/schedules/bulk-assign` → **HTTP 401**.
+- **Bàn giao FE:** Đã tạo [docs/fe-handoff-2026-12-14-bulk-schedule.md](docs/fe-handoff-2026-12-14-bulk-schedule.md).
+
 ## BULK-SCHEDULE-1214 — API xếp lịch hàng loạt cho cán bộ theo tháng/năm & khung 2 ca | 2026-12-14 18:29 (Asia/Saigon)
 
 - **Phạm vi:** Thêm API `POST /api/v1/staffing/schedules/bulk-assign` trong `WardMate.Services.ApplicationWorkflow` cho phép Manager chọn tháng/năm, thời gian 2 ca trong ngày (`>= 8 giờ`), ngày làm việc trong tuần (mặc định T2–T6) và chọn tất cả hoặc một số cán bộ thuộc phường để tự động điền thêm vào các ngày trống.
