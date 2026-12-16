@@ -439,7 +439,7 @@ namespace WardMate.Services.AnalyticsSystem.Infrastructure.Migrations.Analytics
 
                     b.ToTable("system_settings", "analytics", t =>
                         {
-                            t.HasCheckConstraint("ck_system_setting_value", "\"Value\" BETWEEN 1 AND 366");
+                            t.HasCheckConstraint("ck_system_setting_value", "\"Value\" BETWEEN -1 AND 1000000");
                         });
                 });
 #pragma warning restore 612, 618

@@ -63,7 +63,7 @@ public sealed class AnalyticsDbContext(DbContextOptions<AnalyticsDbContext> opti
         events.HasIndex(x=>new { x.ActorId,x.OccurredAtUtc });
         events.HasIndex(x=>x.TraceId);
         var setting = b.Entity<SystemSetting>();
-        setting.ToTable("system_settings", t => t.HasCheckConstraint("ck_system_setting_value", "\"Value\" BETWEEN 1 AND 366"));
+        setting.ToTable("system_settings", t => t.HasCheckConstraint("ck_system_setting_value", "\"Value\" BETWEEN -1 AND 1000000"));
         setting.HasKey(x => x.Key);
         setting.Property(x => x.Key).HasMaxLength(100);
         setting.Property(x => x.Version).IsConcurrencyToken();
