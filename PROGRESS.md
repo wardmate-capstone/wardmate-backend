@@ -6659,3 +6659,25 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Kiểm tra local:** build Release `-warnaserror` 0/0; `dotnet test` 414/414 (2 ca mới: Min/Max/Default mọi khóa + 0, -1, 480, 990, 3240 nằm trong ràng buộc của model EF; poller lỗi HTTP 500 giữ giá trị cũ, cảnh báo đúng 1 lần, log khi hồi phục). **Không có test PostgreSQL thật** (dự án chỉ có test đơn vị) — nghiệm thu trên Azure theo mục 6 yêu cầu FE.
 - **Deploy:** AnalyticsSystem (migration — `Database__AutoMigrate` hoặc chạy script SQL trên DB Analytics). Thư viện RuntimeSettings đổi nên AIOCR, Workflow, DocumentForm, IAM chỉ cần build lại nếu muốn có log cảnh báo; không bắt buộc để hết lỗi 500.
 - **Commit gợi ý:** `fix(analytics): widen system setting value check for full catalog` (DbContext + migration + snapshot), `docs(sql): add analytics system setting range script`, `feat(shared): log runtime settings refresh failures`, `test(analytics): cover system setting storage range`, `docs: record system settings 500 fix`.
+
+## DEPLOY-1216 — SYS-SETTINGS-FIX-1216 lên Azure (AnalyticsSystem + DB Analytics) — 2026-12-16 (UTC+07)
+
+- **Git:** chủ dự án duyệt "Push và deploy".
+  - 8 commit (2 fix, 1 chore, 1 test, 4 docs), rebase lên 6 commit BULK-SCHEDULE-1214 của thành viên khác trên `origin/kha`.
+  - Rebase xung đột ở `docs/api-guide.md` và `docs/system-constraints.md`, giữ cả hai phần. Lần đầu sửa `system-constraints.md` để sót dấu xung đột vào commit; đã dựng lại commit đó trước khi push, không còn dấu xung đột.
+  - Build Release `-warnaserror -m:1` 0/0, `dotnet test` 419/419 (gồm test bulk schedule). Push `kha` `98bb9be..3a064ef` (không force). `main`/`deploy` vẫn ở `5463a40`.
+- **Migration DB Analytics (Cloud Shell, psql; connection string `ConnectionStrings__NotificationsDatabase` chỉ nằm trong biến, không in):**
+  - AnalyticsSystem trên Azure có `Database__AutoMigrate=false`, nên chạy tay `docs/sql/analytics-system-setting-value-range.sql`.
+  - Kiểm trước: `ck_system_setting_value` = `CHECK ("Value" >= 1 AND "Value" <= 366)`, chưa có migration `20261216022637_SystemSettingValueRange`, bảng `analytics.system_settings` có 1 dòng (giá trị 2).
+  - Kiểm sau: `ck_system_setting_value` = `CHECK ("Value" >= -1 AND "Value" <= 1000000)`; lịch sử `analytics."__AnalyticsMigrationsHistory"` có dòng migration. File SQL tạm trên Cloud Shell đã xóa.
+  - Migration chạy trước khi đổi image; image cũ chạy được với ràng buộc mới.
+- **Image (local, clone sạch `kha` @ `3a064ef` tại `E:\wm-1216`, `core.longpaths=true`):** `wardmate-analytics-system:settingsfix-20261216-01`, digest `sha256:722c68d6574fa0a97036e01a8e82da269bc3f3fdec729292a1219d1b8bbe646a`.
+  - Script build lần đầu lỗi vì mảng một phần tử trong PowerShell bị trải phẳng; build lại thẳng trong bản clone sạch đó.
+- **Trên Azure Cloud Shell:**
+  - Image cũ để rollback: `wardmate-analytics-system@sha256:8ec6bba418d4d858db9916c951849a4d382f1b79250051e7efae4b7218d7ed4d` (`syssettings-20261212-01`).
+  - `az containerapp update` → `Succeeded`, `/health/ready` 200, Gateway `/health` 200.
+  - `PUT /api/v1/system/settings/deadline.workingMinutes` không token → 401.
+- **Không build lại:** AIOCR, Workflow, DocumentForm, IAM. Phần sửa `RuntimeSettings.cs` (log cảnh báo khi đọc cấu hình lỗi) sẽ có ở lần build sau của từng dịch vụ.
+- **Không đổi:** cấu hình, secret.
+- **Chưa kiểm:** chưa nghiệm thu bằng IT_ADMIN (3240 → 200; dayStartMinute 480 → 200; 1020 khi kết thúc 990 → 400; pauseOnRevision 0 → 200; reviewTemperaturePercent -1 → 200; đặt lại tất cả → 200).
+- **Còn mở:** sau khi test, đưa các khóa đã sửa về mặc định, gồm `ai.dailyCitizenAssistPerUser`. Thư mục tạm `E:\wm-1216` chưa xóa.
