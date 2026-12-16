@@ -6727,3 +6727,21 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **FE:** xử lý `409 staffing.closure` (hỏi lại rồi gửi `allowClosure`), mã `start_in_past`, ẩn nút xác nhận lịch, hiện `cancelledShifts`/`restoredShifts`; tải lại lịch sau khi duyệt nghỉ/khai báo ngày lễ.
 - **Giới hạn:** ca đã hủy trước bản này do duyệt nghỉ/ngày lễ không có liên kết nên không tự khôi phục; ca chỉ giao một phần với đơn nghỉ được giữ; ca đổi qua luồng xin nghỉ theo ca không tự khôi phục khi hủy đơn; hủy đơn đã duyệt không hoàn phần nghỉ đã qua (chưa được yêu cầu).
 - **Commit gợi ý:** `feat(workflow): cancel and restore shifts on calendar closures` (ShiftAutoCancel + CalendarClosureService + contracts), `feat(workflow): require allowClosure for single shifts on closure days`, `feat(workflow): cancel shifts covered by approved leave and keep leave statistics`, `fix(workflow): reject backdated leave and allow leave spanning holidays` (LeaveRequestRules + StaffingService + LeaveDraftService), `feat(workflow): auto-confirm published monthly schedules`, `feat(workflow): add shift auto-cancel link migration` (domain + DbContext + migration + snapshot), `test(workflow): …` từng file, `docs: …` từng file.
+
+## DEPLOY-1216c — Deploy SCHEDULE-GAPS-1216 (Workflow + migration) — 2026-12-16 (UTC+07)
+
+- **Git:** 13 commit trên `kha` (`6b66566`..`a36c28f`, gồm hand-off FE gộp), build Release `-warnaserror -m:1` 0/0, `dotnet test` 432/432. Push `kha` `d478efb..a36c28f` (không force). `main`/`deploy` vẫn ở `d478efb`.
+- **Migration DB Workflow (Cloud Shell, psql; `ConnectionStrings__WorkflowDatabase` chỉ nằm trong biến, không in, đã `unset`):**
+  - SQL idempotent từ `dotnet ef migrations script 20261213151032_CommentSource 20261216154433_ShiftAutoCancelLinks --idempotent`.
+  - Kiểm trước: `officer_shifts` chưa có `cancelled_by_closure_id`/`cancelled_by_leave_id`, chưa có index; migration cuối `20261213151032_CommentSource`; 494 ca.
+  - Kiểm sau: 2 cột `uuid` null, index `ix_officer_shifts_cancelled_by_closure_id`, `ix_officer_shifts_cancelled_by_leave_id`; `__EFMigrationsHistory` có `20261216154433_ShiftAutoCancelLinks` (8.0.11); vẫn 494 ca, 2 cột mới đều null. File SQL tạm đã xóa.
+  - Migration chạy trước khi đổi image.
+- **Image (local, clone sạch `kha` @ `a36c28f` tại `E:\wm-1216c`):** `wardmate-application-workflow:schedgaps-20261216-01`, digest `sha256:0f5dda58e6e946c43a731be8cc00e697b76cd597c72fa7d846df977e2ee41895`.
+- **Trên Azure Cloud Shell:**
+  - Image cũ để rollback: `wardmate-application-workflow@sha256:b6594932672dc164a8ad04b64d539f9542c213895a237206584a73be17d1e789` (`workhours-20261216-01`; chạy được với cột mới vì cột null).
+  - `az containerapp update` → `Succeeded`; revision `Healthy`/`Running`; `/health/ready` 200; Gateway `/health` 200.
+  - `POST /api/v1/staffing/shifts` không token → 401.
+- **Không đổi:** cấu hình, secret.
+- **FE handoff:** `docs/fe-handoff-2026-12-16-work-hours-claim.md` gộp phần A (WORK-HOURS-CLAIM) và phần B (SCHEDULE-GAPS): `cancelledShifts`/`restoredShifts`, `409 staffing.closure` + `allowClosure`, `start_in_past`, tải lại lịch sau duyệt nghỉ, ẩn nút xác nhận lịch khi `confirmationRequired=false`.
+- **Chưa kiểm:** nghiệm thu B1–B8 bằng tài khoản thật; sau test hủy ngày đóng cửa/ca/đơn nghỉ tạo thử.
+- **Còn mở:** thư mục tạm `E:\wm-1216b`, `E:\wm-1216c` chưa xóa.
