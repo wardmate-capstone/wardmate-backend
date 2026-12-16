@@ -5741,3 +5741,47 @@ FE đổi mọi chỗ dùng mã cũ `daily_hours_insufficient` / `DAILY_HOURS_IN
 **6. Cán bộ không cần xác nhận lịch (WF-WS-17).** `GET /api/v1/staffing/schedules/{month}` trả thêm `confirmationRequired: false`; mỗi `confirmations[]` có `confirmedAtUtc` luôn có giá trị và `autoConfirmed: true` nếu cán bộ chưa bấm xác nhận. FE ẩn nút "Xác nhận lịch" và nhắc xác nhận. `POST /schedules/{month}/confirm` vẫn chạy (không bắt buộc).
 
 **Migration:** Workflow `20261216154433_ShiftAutoCancelLinks` thêm 2 cột null `cancelled_by_leave_id`, `cancelled_by_closure_id` vào `officer_shifts` (+ index). Không cấu hình mới.
+
+## Hồ sơ kẹt ở cán bộ không còn xử lý được — 16/12/2026 (WF-ASSIGN-RESUBMIT-01, WF-ASSIGN-STRANDED-01)
+
+Mã việc `ASSIGN-GAPS-1216`, chỉ dịch vụ ApplicationWorkflow, không migration, không cấu hình mới.
+
+**Vấn đề đã sửa.** Hồ sơ đã có cán bộ phụ trách vẫn nằm yên khi cán bộ đó bị khóa tài khoản, chuyển phường, mất vai trò/lĩnh vực hoặc đang nghỉ: người khác không nhận được (hàng chờ chỉ hiện hồ sơ chưa gán), Manager không được báo, hạn tiền kiểm vẫn chạy.
+
+### 1. Nộp lại khi cán bộ cũ đang nghỉ (tự động)
+
+`POST /api/v1/applications/{id}/resubmit` của công dân **không đổi request/response**. Khác biệt: nếu cán bộ đang phụ trách đang trong thời gian nghỉ đã duyệt, hồ sơ về SUBMITTED **không cán bộ** (`assignedOfficerId = null` trong kết quả), lịch sử phân công có dòng `RELEASE` do "Hệ thống" với lý do "Hệ thống gỡ cán bộ khi công dân nộp lại: …". Manager và cán bộ một cửa của phường nhận thông báo như hồ sơ nộp lại vào hàng chờ chung (NOTIFY-RESUBMIT-01); cán bộ đang nghỉ nhận thông báo hồ sơ đã bị gỡ. Cán bộ bị khóa/chuyển phường không được phát hiện ở bước này — dùng mục 2.
+
+### 2. Manager xem hồ sơ kẹt
+
+`GET /api/v1/manager/applications/stranded` — Manager có phường (quyền đọc điều phối). Không tham số. Trả **mảng** (không phân trang), hạn tiền kiểm gần nhất trước:
+
+```json
+[{ "id": "…", "applicationCode": "HS-20261210-00000114", "procedureTitle": "…", "status": "UNDER_REVIEW",
+   "officerId": "…", "officerName": "Nguyễn Văn B", "assignmentVersion": 3, "dueAtUtc": "2026-12-18T09:30:00Z",
+   "reasons": ["ACCOUNT_INACTIVE"] }]
+```
+
+`reasons`: `NOT_IN_WARD` (cán bộ không còn trong danh sách cán bộ của phường — đã chuyển phường), `ACCOUNT_INACTIVE` (bị khóa), `WARD_MISMATCH`, `ROLE_MISMATCH` (không còn vai trò cán bộ một cửa), `CATEGORY_MISMATCH` (không còn được phân lĩnh vực của hồ sơ), `APPROVED_LEAVE` (đang nghỉ đã duyệt). Cán bộ chỉ đang ngoài ca **không** bị coi là kẹt. Lỗi: `403 dispatch.forbidden` (không phải Manager có phường), `503 dispatch.dependency_unavailable` (IAM lỗi — thử lại).
+
+Gợi ý FE: thẻ/ô cảnh báo "N hồ sơ đang gắn cán bộ không còn xử lý được" trên màn điều phối; bảng có cột lý do (dịch mã ở trên), hạn tiền kiểm, ô chọn từng dòng.
+
+### 3. Manager gỡ hàng loạt về hàng chờ
+
+`POST /api/v1/manager/applications/stranded/release` — Manager có quyền ghi điều phối.
+
+```json
+{ "applicationIds": ["…", "…"], "reason": "Cán bộ B đã nghỉ việc" }
+```
+
+`applicationIds` 1–50, `reason` 5–500 ký tự; sai → `400 dispatch.invalid_input`. Server tự kiểm lại từng hồ sơ với dữ liệu IAM mới nhất. Kết quả `200`:
+
+```json
+{ "released": 2, "items": [
+  { "applicationId": "…", "released": true, "skipped": null, "status": "SUBMITTED", "assignmentVersion": 4 },
+  { "applicationId": "…", "released": false, "skipped": "USE_TRANSFER", "status": "DOCUMENTS_READY", "assignmentVersion": 3 } ] }
+```
+
+Hồ sơ được gỡ: UNDER_REVIEW → SUBMITTED, SUBMITTED và NEED_REVISION giữ trạng thái; hồ sơ vào hàng chờ chung, cán bộ đang trong ca nhận được. `skipped`: `NOT_FOUND`, `NOT_ASSIGNED` (đã không còn cán bộ), `USE_TRANSFER` (DOCUMENTS_READY — chuyển trực tiếp cho cán bộ khác bằng `POST /api/v1/manager/applications/{id}/assignments`), `INVALID_STATUS` (đã tiếp nhận/kết thúc), `OFFICER_AVAILABLE` (cán bộ đã xử lý được trở lại). Một hồ sơ bị bỏ qua không làm hỏng cả lô. Sau khi gọi: tải lại danh sách mục 2 và danh sách điều phối.
+
+**Cách dùng sai thường gặp:** gửi ID từ danh sách cũ sau khi cán bộ đã được mở khóa → `OFFICER_AVAILABLE`, không có gì thay đổi; muốn giao thẳng cho người cụ thể thì dùng API chuyển cán bộ có sẵn thay vì gỡ.
