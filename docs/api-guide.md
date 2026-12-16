@@ -16,14 +16,14 @@
 | GET /leave-templates/{id}/docx | Tải file DOCX mẫu đang áp dụng theo versionId. Dành cho cả cán bộ và Manager cùng phường. Trả file DOCX binary (`don-nghi.docx`). Nếu versionId không thuộc phường hoặc không tồn tại trả 404 `leave.not_found`. |
 | POST /leave-templates | **Manager phường upload mẫu đơn Word mới**. Header: `Authorization: Bearer <token>`, multipart form-data trường `file` (`.docx` hoặc `.doc`, dung lượng ≤ 10 MiB). `.docx`: OpenXML zip hợp lệ, không macro/VBA/link ngoài. `.doc`: OLE2 binary hợp lệ, có stream `WordDocument`, không có stream `_VBA_PROJECT`. Thành công trả 200 `WardLeaveTemplateView {id, wardCode, sha256, sizeBytes, fileName, uploadedBy, uploadedByName, uploadedAtUtc, isActive=true}`. Mẫu cũ của phường tự động chuyển sang `isActive=false`. 403 nếu không phải Manager, 413 nếu quá 10 MiB, 415 nếu không phải file Word hợp lệ. |
 | GET /leave-templates | **Manager xem lịch sử các mẫu đơn đã tải lên** của phường. Trả về mảng `WardLeaveTemplateView[]` sắp xếp theo thời gian tải lên giảm dần (mẫu mới nhất ở đầu). |
-| POST /leave-drafts | Cán bộ gửi JSON `{startsAt,endsAt,reason,templateVersionId}` và header `Idempotency-Key` là UUID. Nhận `id,version,metadataVersion,documentRevisionId` và bản sao riêng của mẫu. Mọi ngày (UTC+7) trong khoảng xin nghỉ phải có ca làm còn hiệu lực giao với khung giờ xin nghỉ (`400 leave.no_scheduled_shift` nếu chưa có lịch). Mất response thì gửi lại cùng key/body. |
+| POST /leave-drafts | Cán bộ gửi JSON `{startsAt,endsAt,reason,templateVersionId}` và header `Idempotency-Key` là UUID. Nhận `id,version,metadataVersion,documentRevisionId` và bản sao riêng của mẫu. Từ 16/12/2026: khoảng xin nghỉ phải có ít nhất một ca làm còn hiệu lực (ngày lễ/không ca ở giữa được bỏ qua) và giờ bắt đầu không ở quá khứ (`400 leave.start_in_past`) (`400 leave.no_scheduled_shift` nếu chưa có lịch). Mất response thì gửi lại cùng key/body. |
 | GET /leave-drafts | Danh sách nháp cá nhân chưa nộp; `page=1&pageSize=20`, tối đa 100 dòng/trang; trả items/page/pageSize/total. |
 | GET /leave-drafts/{id} | Chủ đơn đọc metadata/version trước khi sửa. Nháp khác người/phường trả 404. |
-| PATCH /leave-drafts/{id} | JSON `{startsAt,endsAt,reason,expectedVersion}`; trả version và metadataVersion mới. Mọi ngày (UTC+7) trong khoảng nghỉ mới vẫn phải có ca làm còn hiệu lực (`400 leave.no_scheduled_shift`). Phải lưu lại Word trước khi nộp. 409 thì mở lại nháp. |
+| PATCH /leave-drafts/{id} | JSON `{startsAt,endsAt,reason,expectedVersion}`; trả version và metadataVersion mới. Từ 16/12/2026: khoảng nghỉ mới phải có ít nhất một ca làm còn hiệu lực và giờ bắt đầu không ở quá khứ (`400 leave.start_in_past`) (`400 leave.no_scheduled_shift`). Phải lưu lại Word trước khi nộp. 409 thì mở lại nháp. |
 | DELETE /leave-drafts/{id}?expectedVersion=… | Chủ đơn xóa nháp chưa nộp bằng version hiện tại. Trả thông tin nháp đã xử lý. Không cho xóa bản đã nộp. |
 | GET /leave-drafts/{id}/docx | Chủ đơn lấy binary riêng cho editor, tải cùng metadata trước khi chỉnh sửa. |
 | PUT /leave-drafts/{id}/docx | Multipart `file,expectedVersion,metadataVersion`. Trả revision và version mới. 413 quá 10 MiB, 415 DOCX không hợp lệ, 409 nháp đã thay đổi. Giữ nội dung trên editor khi lưu lỗi. |
-| POST /leave-drafts/{id}/submit | JSON `{expectedVersion,documentRevisionId,metadataVersion}` và header `Idempotency-Key`. Trả `leaveId,status=PENDING,version,submittedAtUtc`. Kiểm tra lại mọi ngày (UTC+7) trong khoảng nghỉ còn ca làm hiệu lực (`400 leave.no_scheduled_shift` nếu ca đã bị hủy trước khi nộp). Bản sao mẫu chưa chỉnh sửa hoặc metadata cũ trả 409. Dùng cùng key/body để lấy lại biên nhận sau mất kết nối. |
+| POST /leave-drafts/{id}/submit | JSON `{expectedVersion,documentRevisionId,metadataVersion}` và header `Idempotency-Key`. Trả `leaveId,status=PENDING,version,submittedAtUtc`. Kiểm tra lại khoảng nghỉ còn ít nhất một ca làm hiệu lực và giờ bắt đầu chưa qua (`400 leave.start_in_past`, từ 16/12/2026) (`400 leave.no_scheduled_shift` nếu ca đã bị hủy trước khi nộp). Bản sao mẫu chưa chỉnh sửa hoặc metadata cũ trả 409. Dùng cùng key/body để lấy lại biên nhận sau mất kết nối. |
 | GET /leaves/{id} | Chủ đơn hoặc Manager cùng phường đọc `leave,hasSubmittedDocx,submittedRevisionId,sha256`. Dùng leaveId, không dùng draftId. Đơn cũ có hasSubmittedDocx=false. |
 | GET /leaves/{id}/submitted-docx | Chủ đơn hoặc Manager đọc đúng binary đã nộp. Có thể so SHA-256 với detail. Không hiển thị nút tải cho đơn cũ không có Word. |
 | GET /leaves/{id}/shift-impact | Manager xem các ca chưa hủy và phần thời gian giao với kỳ nghỉ, trả mảng rỗng nếu không giao. API /impact vẫn trả các hồ sơ cán bộ đang giữ. |
@@ -4746,7 +4746,7 @@ Quyền đọc chung: `workflow.staffing.read`. Quyền quản lý: `workflow.st
 - **Method & Route:** `POST /api/v1/staffing/shifts`
 - **Ai dùng:** Manager có `workflow.staffing.manage`.
 - **Body:** `{ officerId: Guid, startsAt: ISO8601, endsAt: ISO8601 }`.
-- **Kiểm tra nghiệp vụ:** Thời gian bắt đầu ở tương lai; thời lượng ca từ 1 phút đến 24 giờ; tổng thời lượng các ca hoạt động của cán bộ trong ngày bắt đầu (giờ Việt Nam `UTC+07:00`) **không quá 8 giờ** (từ 16/12/2026; ca vắt qua nửa đêm chia theo ngày lịch; `400 staffing.daily_hours_exceeded`) và tổng giờ làm trong tuần Thứ Hai–Chủ Nhật không vượt quá **48 giờ** (`400 staffing.weekly_hours_exceeded`); không trùng ca làm việc khác hoặc khoảng nghỉ đã duyệt của cùng cán bộ (`409 staffing.overlap`); cán bộ thuộc phường quản lý (`422 staffing.officer_ineligible`).
+- **Kiểm tra nghiệp vụ:** Thời gian bắt đầu ở tương lai; thời lượng ca từ 1 phút đến 24 giờ; không rơi vào ngày đóng cửa/lễ trừ khi gửi `allowClosure: true` (`409 staffing.closure`, từ 16/12/2026); tổng thời lượng các ca hoạt động của cán bộ trong ngày bắt đầu (giờ Việt Nam `UTC+07:00`) **không quá 8 giờ** (từ 16/12/2026; ca vắt qua nửa đêm chia theo ngày lịch; `400 staffing.daily_hours_exceeded`) và tổng giờ làm trong tuần Thứ Hai–Chủ Nhật không vượt quá **48 giờ** (`400 staffing.weekly_hours_exceeded`); không trùng ca làm việc khác hoặc khoảng nghỉ đã duyệt của cùng cán bộ (`409 staffing.overlap`); cán bộ thuộc phường quản lý (`422 staffing.officer_ineligible`).
 - **Kết quả 200:** `OfficerShift` đã tạo.
 
 #### 7. Hủy ca làm việc
@@ -4764,7 +4764,7 @@ Quyền đọc chung: `workflow.staffing.read`. Quyền quản lý: `workflow.st
 - **Method & Route:** `POST /api/v1/staffing/leaves`
 - **Ai dùng:** Cán bộ có `workflow.leave.request` (lấy danh tính từ token).
 - **Body:** `{ startsAt: ISO8601, endsAt: ISO8601, reason: string }`.
-- **Kiểm tra nghiệp vụ:** Thời gian chưa kết thúc; khoảng thời gian dương và tối đa 93 ngày; **mọi ngày theo giờ Việt Nam (`UTC+07:00`) trong khoảng xin nghỉ đều phải có ít nhất một ca làm còn hiệu lực của chính cán bộ đó giao với khung giờ xin nghỉ** (nếu thiếu trả `400 staffing.no_scheduled_shift`, không cho chọn ngày chưa có lịch); không trùng khoảng nghỉ `PENDING` hoặc `APPROVED` đã có. Trạng thái khởi tạo: `PENDING`, version = 0.
+- **Kiểm tra nghiệp vụ:** Giờ bắt đầu không ở quá khứ (sai số 1 phút, `400 staffing.start_in_past`, từ 16/12/2026); khoảng thời gian dương và tối đa 93 ngày; **khoảng xin nghỉ phải giao với ít nhất một ca làm còn hiệu lực của chính cán bộ** (sửa 16/12/2026: trước đây mọi ngày phải có ca; nay ngày lễ/không ca ở giữa được bỏ qua) (nếu thiếu trả `400 staffing.no_scheduled_shift`, không cho chọn ngày chưa có lịch); không trùng khoảng nghỉ `PENDING` hoặc `APPROVED` đã có. Trạng thái khởi tạo: `PENDING`, version = 0.
 - **Kết quả 200:** `OfficerLeave` vừa tạo.
 
 #### 10. Quyết định phê duyệt / từ chối / hủy yêu cầu nghỉ phép
@@ -5719,3 +5719,25 @@ FE đổi mọi chỗ dùng mã cũ `daily_hours_insufficient` / `DAILY_HOURS_IN
 - `PUT /api/v1/manager/applications/{id}/assignee`: cán bộ đích không đang trong ca → `422 workflow.officer_unavailable`. Chọn cán bộ khác (danh sách `assignment-candidates` đã lọc theo ca).
 - Hồ sơ **đã nhận** vẫn xử lý được vào ngày nghỉ, ngày lễ, ngoài giờ: nhận xét, yêu cầu bổ sung, xác nhận đủ giấy tờ, tiếp nhận tại quầy, trả lại đều không kiểm tra ca.
 - Không đổi request/response thành công; không cần migration.
+
+## Sửa lỗ hổng lịch làm, ca và nghỉ phép — 16/12/2026 (WF-WS-11, WF-WS-14 → WF-WS-17)
+
+**Ai bị ảnh hưởng:** Manager xếp lịch, khai báo ngày đóng cửa và duyệt nghỉ; IT Admin khai báo ngày lễ toàn quốc; cán bộ xin nghỉ và xem lịch.
+
+**1. Ngày đóng cửa/lễ khai báo sau khi đã xếp ca (WF-WS-15).**
+- `POST /api/v1/staffing/closures`, `POST /api/v1/staffing/closures/national`: nay tự **hủy các ca chưa bắt đầu** trong ngày đó (phường đó hoặc mọi phường). Ca đang diễn ra lúc khai báo trong hôm nay được giữ. Response `ClosureChange` thêm `cancelledShifts` (số ca bị hủy).
+- `POST /api/v1/staffing/closures/national/yearly`: response thêm `cancelledShifts`.
+- `POST /api/v1/staffing/closures/{id}/cancel`: khôi phục các ca đã hủy vì ngày đó (trừ khi cán bộ đã có ca/nghỉ khác trùng giờ hoặc ngày đó vẫn còn ngày đóng cửa khác). Response thêm `restoredShifts`.
+- Ca bị hủy có `cancellationReason` "Ngày đóng cửa/nghỉ lễ dd/MM/yyyy: …"; lịch cán bộ nhận thông báo `SHIFT_CHANGED` như hủy ca thường.
+
+**2. Tạo ca lẻ vào ngày đóng cửa (WF-WS-15).** `POST /api/v1/staffing/shifts` rơi vào ngày đóng cửa/lễ trả `409 staffing.closure`. Nếu thật sự cần (trực lễ), gửi thêm `"allowClosure": true` trong body — giống `allowClosure` khi công bố lịch tháng. FE nên hỏi lại Manager rồi gửi lại với cờ này.
+
+**3. Không xin nghỉ hồi tố (WF-WS-14).** `POST /api/v1/staffing/leaves` → `400 staffing.start_in_past`; nháp Word `POST/PATCH /api/v1/staffing/leave-drafts…` và `…/submit` → `400 leave.start_in_past` khi giờ bắt đầu nghỉ sớm hơn hiện tại quá 1 phút. Cách xử lý: chọn giờ bắt đầu từ bây giờ; với nháp đã tạo từ trước, sửa lại khoảng nghỉ rồi nộp.
+
+**4. Xin nghỉ nhiều ngày qua ngày lễ (WF-WS-11 sửa).** Trước đây mọi ngày trong khoảng nghỉ phải có ca, nên đơn Thứ Năm → Thứ Hai đi qua ngày lễ/cuối tuần bị `no_scheduled_shift`. Nay chỉ cần khoảng nghỉ có **ít nhất một ca** của mình; ngày lễ, ngày đóng cửa, ngày không ca ở giữa được bỏ qua và không tính vào số ngày nghỉ. Vẫn trả `400 staffing.no_scheduled_shift` / `leave.no_scheduled_shift` khi cả khoảng không có ca nào; thông điệp không còn kèm ngày cụ thể.
+
+**5. Duyệt nghỉ hủy ca trùng (WF-WS-16).** `POST /api/v1/staffing/leaves/{id}/decision` với `APPROVED`: các ca chưa kết thúc nằm **trọn** trong khoảng nghỉ bị hủy ("Nghỉ đã duyệt: …"); ca chỉ giao một phần được giữ. Thống kê `GET /leaves/statistics` và hạn mức vẫn tính đủ ngày nghỉ. Manager hủy đơn đã duyệt (`CANCELLED`) thì các ca chưa bắt đầu được khôi phục. Request/response không đổi; FE tải lại lịch sau khi duyệt.
+
+**6. Cán bộ không cần xác nhận lịch (WF-WS-17).** `GET /api/v1/staffing/schedules/{month}` trả thêm `confirmationRequired: false`; mỗi `confirmations[]` có `confirmedAtUtc` luôn có giá trị và `autoConfirmed: true` nếu cán bộ chưa bấm xác nhận. FE ẩn nút "Xác nhận lịch" và nhắc xác nhận. `POST /schedules/{month}/confirm` vẫn chạy (không bắt buộc).
+
+**Migration:** Workflow `20261216154433_ShiftAutoCancelLinks` thêm 2 cột null `cancelled_by_leave_id`, `cancelled_by_closure_id` vào `officer_shifts` (+ index). Không cấu hình mới.
