@@ -12,7 +12,7 @@ public sealed record ClosureDto(Guid Id, string? WardCode, DateOnly Date, DateTi
         x.CreatedBy,x.CreatedAtUtc,x.CancelledAtUtc != null,x.CancelledBy,x.CancelledAtUtc,x.CancellationReason,
         x.WardName,x.CreatedByName,x.CancelledByName);
 }
-public sealed record ClosureChange(ClosureDto Closure, int RescheduledApplications);
+public sealed record ClosureChange(ClosureDto Closure, int RescheduledApplications, int CancelledShifts = 0, int RestoredShifts = 0);
 public sealed record YearlyClosureView(
     int Year,
     string? WardCode,
@@ -45,7 +45,8 @@ public sealed record NationalYearSyncResult(
     int SkippedExistingCount,
     int SkippedPastCount,
     int RescheduledApplications,
-    ClosureDto[] AddedClosures);
+    ClosureDto[] AddedClosures,
+    int CancelledShifts = 0);
 public sealed record TodayHolidayNotice(
     DateOnly Date,
     bool IsHoliday,

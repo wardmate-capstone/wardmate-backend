@@ -200,6 +200,8 @@ public sealed class CalendarClosureService(WorkflowDbContext db, IWorkflowDirect
         var rescheduled = added.Count > 0
             ? await Reschedule(a, added[0], old, [.. old, .. added], now, false, ct)
             : 0;
+        var cancelledShifts = 0;
+        foreach (var row in added) cancelledShifts += await ShiftAutoCancel.ForClosureAsync(db, row, a.Id, now, ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
@@ -209,7 +211,8 @@ public sealed class CalendarClosureService(WorkflowDbContext db, IWorkflowDirect
             skippedExisting,
             skippedPast,
             rescheduled,
-            added.Select(ClosureDto.From).ToArray()));
+            added.Select(ClosureDto.From).ToArray(),
+            cancelledShifts));
     }
     public async Task<WorkflowResult<ClosureChange>> Create(CalendarActor a, ClosureInput input, bool national, CancellationToken ct)
     {
@@ -233,8 +236,11 @@ public sealed class CalendarClosureService(WorkflowDbContext db, IWorkflowDirect
             EffectiveFromUtc=input.Date==today ? now : DateTime.SpecifyKind(input.Date.ToDateTime(TimeOnly.MinValue).AddHours(-7),DateTimeKind.Utc) };
         db.CalendarClosures.Add(row);
         var count = await Reschedule(a,row,old,old.Append(row).ToArray(),now,false,ct);
+        // WF-WS-15: ca chưa bắt đầu trong ngày đóng cửa bị hủy để không còn nhận hồ sơ/tính giờ.
+        if (ward is not null) await StaffingLocks.Ward(db, ward, ct);
+        var cancelledShifts = await ShiftAutoCancel.ForClosureAsync(db, row, a.Id, now, ct);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return WorkflowResult<ClosureChange>.Ok(new(ClosureDto.From(row),count));
+        return WorkflowResult<ClosureChange>.Ok(new(ClosureDto.From(row),count,cancelledShifts));
     }
     public async Task<WorkflowResult<ClosureChange>> Cancel(CalendarActor a, Guid id, ClosureCancelInput input, CancellationToken ct)
     {
@@ -251,8 +257,10 @@ public sealed class CalendarClosureService(WorkflowDbContext db, IWorkflowDirect
         var old = await db.CalendarClosures.AsNoTracking().Where(x=>x.CancelledAtUtc==null).ToArrayAsync(ct);
         var count = await Reschedule(a,row,old,old.Where(x=>x.Id!=id).ToArray(),now,true,ct);
         row.CancelledBy=a.Id; row.CancelledByName=ActorName(a); row.CancelledAtUtc=now; row.CancellationReason=input.Reason.Trim();
+        if (row.WardCode is not null) await StaffingLocks.Ward(db, row.WardCode, ct);
+        var restoredShifts = await ShiftAutoCancel.RestoreForClosureAsync(db, row.Id, now, ct);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return WorkflowResult<ClosureChange>.Ok(new(ClosureDto.From(row),count));
+        return WorkflowResult<ClosureChange>.Ok(new(ClosureDto.From(row),count,0,restoredShifts));
     }
     private async Task<int> Reschedule(CalendarActor actor, CalendarClosure closure, CalendarClosure[] before, CalendarClosure[] after, DateTime now, bool cancel, CancellationToken ct)
     {
