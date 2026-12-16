@@ -176,13 +176,13 @@ public sealed class BulkMonthlyScheduleTests
         var forbidden = await service.BulkAssign(OfficerActor, new BulkScheduleInput(2026, 12, StandardShifts), "tok", default);
         Assert.Equal(403, forbidden.Error?.Status);
 
-        var under8h = await service.BulkAssign(
+        var over8h = await service.BulkAssign(
             Manager,
-            new BulkScheduleInput(2026, 12, [new(new(8, 0), new(11, 30)), new(new(13, 0), new(16, 30))]),
+            new BulkScheduleInput(2026, 12, [new(new(7, 30), new(12, 0)), new(new(13, 0), new(17, 0))]),
             "tok",
             default);
-        Assert.Equal(400, under8h.Error?.Status);
-        Assert.Equal("schedule.daily_hours_insufficient", under8h.Error?.Code);
+        Assert.Equal(400, over8h.Error?.Status);
+        Assert.Equal("schedule.daily_hours_exceeded", over8h.Error?.Code);
 
         var overlapping = await service.BulkAssign(
             Manager,
@@ -240,23 +240,19 @@ public sealed class BulkMonthlyScheduleTests
         Assert.Equal(409, saveEmpty.Error?.Status);
         Assert.Equal("schedule.no_slots_added", saveEmpty.Error?.Code);
 
-        // Weekly 48h cap: 5h + 5h = 10h/day -> max 4 days/week (40h <= 48h), 5th weekday would be 50h -> skipped cleanly
+        // Weekly 48h cap: 4h + 4h = 8h/day (đúng mức tối đa ngày), xếp cả 7 ngày -> tối đa 6 ngày/tuần (48h), ngày thứ 7 bị bỏ qua
         var serviceB = new MonthlyScheduleService(db, clock, new FakeDirectory(Eligible(OfficerBId, "Cán bộ B")));
-        var tenHourShifts = new BulkShiftWindow[]
-        {
-            new(new TimeOnly(7, 0), new TimeOnly(12, 0)),
-            new(new TimeOnly(13, 0), new TimeOnly(18, 0))
-        };
+        var allWeek = Enum.GetValues<DayOfWeek>();
         var weeklyCapRes = await serviceB.BulkAssign(
             Manager,
-            new BulkScheduleInput(2026, 12, tenHourShifts, ApplyToAllOfficers: false, OfficerIds: [OfficerBId], SaveDraft: true),
+            new BulkScheduleInput(2026, 12, StandardShifts, allWeek, ApplyToAllOfficers: false, OfficerIds: [OfficerBId], SaveDraft: true),
             "tok",
             default);
         Assert.Null(weeklyCapRes.Error);
         var weeklyCapView = Assert.IsType<BulkScheduleResult>(weeklyCapRes.Value);
-        // Dec 2026 weeks: W1 (1..4)=4d(<=4), W2 (7..11)=5->4d, W3 (14..18)=5->4d, W4 (21..25)=5->4d, W5 (28..31)=4d => 20 added days, 3 skipped days
-        Assert.Equal(20, weeklyCapView.TotalAddedDays);
-        Assert.Equal(40, weeklyCapView.TotalAddedShifts);
+        // Dec 2026: tuần 30/11 (1..6)=6d, 7..13=7->6d, 14..20=7->6d, 21..27=7->6d, 28..31=4d => 28 ngày thêm, 3 ngày bỏ qua
+        Assert.Equal(28, weeklyCapView.TotalAddedDays);
+        Assert.Equal(56, weeklyCapView.TotalAddedShifts);
         Assert.Equal(3, weeklyCapView.OfficerSummaries[0].SkippedDays);
     }
 

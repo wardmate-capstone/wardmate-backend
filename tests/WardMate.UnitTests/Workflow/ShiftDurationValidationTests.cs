@@ -38,17 +38,38 @@ public sealed class ShiftDurationValidationTests
             .Select(s => new { s.ShiftId, s.OfficerId, Start = s.StartsAt.UtcTicks, End = s.EndsAt.UtcTicks, s.ShiftVersion }))));
 
     [Fact]
-    public async Task CreateShift_Under_8_hours_in_day_returns_400()
+    public async Task CreateShift_Over_8_hours_in_day_returns_400_and_short_shift_is_allowed()
     {
         using var db = CreateDb();
         var clock = new MutableTime(Vn(2026, 12, 1, 7, 0));
         var service = new StaffingService(db, new FakeDirectory(EligibleOfficer(OfficerId)), clock, new ConfigurationBuilder().Build());
 
-        var result = await service.CreateShift(Manager, new(OfficerId, Vn(2026, 12, 2, 8, 0), Vn(2026, 12, 2, 15, 30)), "tok", default);
+        var tooLong = await service.CreateShift(Manager, new(OfficerId, Vn(2026, 12, 2, 8, 0), Vn(2026, 12, 2, 16, 30)), "tok", default);
+        Assert.NotNull(tooLong.Error);
+        Assert.Equal(400, tooLong.Error.Status);
+        Assert.Equal("staffing.daily_hours_exceeded", tooLong.Error.Code);
 
-        Assert.NotNull(result.Error);
-        Assert.Equal(400, result.Error.Status);
-        Assert.Equal("staffing.daily_hours_insufficient", result.Error.Code);
+        // Một ca sáng 4 giờ là hợp lệ (trước đây bị chặn vì quy tắc tối thiểu 8 giờ).
+        var morning = await service.CreateShift(Manager, new(OfficerId, Vn(2026, 12, 2, 7, 30), Vn(2026, 12, 2, 11, 30)), "tok", default);
+        Assert.Null(morning.Error);
+
+        // Ca chiều 4 giờ 30 phút làm tổng ngày thành 8 giờ 30 phút -> bị chặn.
+        var afternoon = await service.CreateShift(Manager, new(OfficerId, Vn(2026, 12, 2, 13, 0), Vn(2026, 12, 2, 17, 30)), "tok", default);
+        Assert.Equal("staffing.daily_hours_exceeded", afternoon.Error?.Code);
+    }
+
+    [Fact]
+    public void DailyMaximum_splits_overnight_shift_by_calendar_day()
+    {
+        var o = Guid.NewGuid();
+        // 20:00 ngày 2 -> 04:00 ngày 3: mỗi ngày 4 giờ, không vượt.
+        var overnight = new ShiftDurationRules.Interval(Guid.NewGuid(), o, Vn(2026, 12, 2, 20, 0).UtcDateTime, Vn(2026, 12, 3, 4, 0).UtcDateTime);
+        Assert.Null(ShiftDurationRules.CheckDailyMaximum([overnight]));
+        // Thêm ca 7:00–12:00 ngày 3 -> ngày 3 có 9 giờ.
+        var day3 = new ShiftDurationRules.Interval(Guid.NewGuid(), o, Vn(2026, 12, 3, 7, 0).UtcDateTime, Vn(2026, 12, 3, 12, 0).UtcDateTime);
+        var failure = ShiftDurationRules.CheckDailyMaximum([overnight, day3]);
+        Assert.Equal(new DateOnly(2026, 12, 3), failure?.Day);
+        Assert.Equal(TimeSpan.FromHours(9), failure?.Total);
     }
 
     [Fact]
@@ -140,7 +161,8 @@ public sealed class ShiftDurationValidationTests
         Assert.NotNull(res.Error);
         Assert.Equal(409, res.Error.Status);
         var details = Assert.IsType<string[]>(res.Error.Details);
-        Assert.Contains(details, x => x == $"DAILY_HOURS_INSUFFICIENT:{OfficerId}:2026-12-07");
+        Assert.Contains(details, x => x == $"DAILY_HOURS_EXCEEDED:{OfficerId}:2026-12-01");
+        Assert.DoesNotContain(details, x => x.Contains("2026-12-07"));
         Assert.Contains(details, x => x == $"WEEKLY_HOURS_EXCEEDED:{OfficerId}:2026-11-30");
     }
 
@@ -166,7 +188,7 @@ public sealed class ShiftDurationValidationTests
         var newSlots = new[]
         {
             currentSlots[0],
-            new ScheduleSlot(Guid.NewGuid(), OfficerId, Vn(2026, 12, 3, 8, 0), Vn(2026, 12, 3, 17, 0))
+            new ScheduleSlot(Guid.NewGuid(), OfficerId, Vn(2026, 12, 3, 8, 0), Vn(2026, 12, 3, 16, 0))
         };
 
         var res = await service.Draft(Manager, month, new(0, Fingerprint(currentSlots), newSlots, "Sửa ngày khác"), default);

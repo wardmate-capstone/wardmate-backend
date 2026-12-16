@@ -2,6 +2,7 @@ using WardMate.EventBus;
 using WardMate.Services.AnalyticsSystem.Infrastructure;
 using WardMate.Services.ApplicationWorkflow.Application;
 using WardMate.Services.ApplicationWorkflow.Domain;
+using WardMate.UnitTests.Support;
 
 namespace WardMate.UnitTests.Workflow;
 
@@ -20,7 +21,7 @@ public sealed class ReleaseAssignmentTests
     };
 
     private static async Task<WorkflowResult<ReviewResultDto>> Release(ApplicationRecord a, ReviewActor actor, bool asManager) =>
-        await new AssignmentHandlers(new Store(a), TimeProvider.System).Handle(new ReleaseApplicationCommand(actor, a.Id, Reason, asManager), default);
+        await new AssignmentHandlers(new Store(a), TimeProvider.System, FakeShiftGuard.OnShift).Handle(new ReleaseApplicationCommand(actor, a.Id, Reason, asManager), default);
 
     [Fact]
     public async Task Officer_can_release_need_revision_and_status_stays()
@@ -72,7 +73,7 @@ public sealed class ReleaseAssignmentTests
         var a = Application(ApplicationStates.Submitted);
         var command = new ManageAssigneeCommand(ManagerActor, a.Id, new ManageAssigneeInput(NewOfficer, "Cán bộ cũ vắng mặt", 0),
             new OfficerTarget(NewOfficer, "Cán bộ B", "W01"));
-        var result = await new AssignmentHandlers(new Store(a), TimeProvider.System).Handle(command, default);
+        var result = await new AssignmentHandlers(new Store(a), TimeProvider.System, FakeShiftGuard.OnShift).Handle(command, default);
         Assert.Null(result.Error);
         Assert.Equal(NewOfficer, a.AssignedOfficerId);
         Assert.Equal(ApplicationStates.Submitted, a.Status);

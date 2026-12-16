@@ -68,7 +68,7 @@ public sealed class LeaveQuotaAndHolidayNoticeTests
         var staffing = new StaffingService(db, dir, clock, new ConfigurationBuilder().Build());
         var schedules = new MonthlyScheduleService(db, clock, dir);
 
-        var s1 = await staffing.CreateShift(Manager, new(OfficerId, Vn(2026, 12, 14, 7, 0), Vn(2026, 12, 14, 15, 0)), "tok", default);
+        var s1 = await staffing.CreateShift(Manager, new(OfficerId, Vn(2026, 12, 14, 9, 0), Vn(2026, 12, 14, 15, 0)), "tok", default);
         Assert.Null(s1.Error);
 
         // Shift 2 allowed (still <= 2)

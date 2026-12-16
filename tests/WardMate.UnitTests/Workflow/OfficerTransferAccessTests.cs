@@ -76,9 +76,9 @@ public sealed class OfficerTransferAccessTests
         var clock = new MutableTime(new DateTimeOffset(2026, 12, 8, 9, 0, 0, TimeSpan.FromHours(7)));
         var record = SubmittedApplication();
         var store = new InMemoryReviewStore(record);
-        var review = new ReviewHandlers(store, clock);
+        var review = new ReviewHandlers(store, clock, FakeShiftGuard.OnShift);
         var readiness = new ConfirmDocumentReadinessHandler(store, clock);
-        var assignments = new AssignmentHandlers(store, clock);
+        var assignments = new AssignmentHandlers(store, clock, FakeShiftGuard.OnShift);
 
         // 1. FD1 nhận hồ sơ (CLAIM) và thêm 1 nhận xét
         var claimed = await review.Handle(new AssignOfficerCommand(Fd1, record.Id), default);
@@ -163,9 +163,9 @@ public sealed class OfficerTransferAccessTests
         var clock = new MutableTime(new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.FromHours(7)));
         var record = SubmittedApplication();
         var store = new InMemoryReviewStore(record);
-        var review = new ReviewHandlers(store, clock);
+        var review = new ReviewHandlers(store, clock, FakeShiftGuard.OnShift);
         var readiness = new ConfirmDocumentReadinessHandler(store, clock);
-        var assignments = new AssignmentHandlers(store, clock);
+        var assignments = new AssignmentHandlers(store, clock, FakeShiftGuard.OnShift);
 
         await review.Handle(new AssignOfficerCommand(Fd1, record.Id), default);
         await review.Handle(new AddApplicationCommentCommand(

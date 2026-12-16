@@ -46,7 +46,7 @@ public sealed class ReviewCommentAndDeadlineOutcomeTests
         var record = Record();
         var store = new Store(record);
         var clock = new MutableTime(now);
-        var review = new ReviewHandlers(store, clock);
+        var review = new ReviewHandlers(store, clock, FakeShiftGuard.OnShift);
         Assert.Null((await review.Handle(new AssignOfficerCommand(Officer, record.Id), default)).Error);
         return (record, review, new ConfirmDocumentReadinessHandler(store, clock));
     }
