@@ -5693,3 +5693,10 @@ Body `{ "expectedVersion": 3, "reason": "Quay về mặc định" }`. Xóa giá 
   - `409 schedule.changed` / `schedule.no_slots_added` / `schedule.conflicts`: lịch chính thức hoặc `DRAFT` đã thay đổi (tải lại tháng/preview để lấy `expectedVersion` và `baseFingerprint` mới), hoặc tất cả các ngày đều đã có lịch/nghỉ không thêm được ca nào khi bấm lưu.
   - `422 schedule.officer_ineligible` / `schedule.no_eligible_officers`: có cán bộ không hoạt động, sai phường hoặc phường chưa có cán bộ đủ điều kiện.
   - `503 schedule.iam_unavailable`: không lấy được danh sách cán bộ từ IAM; thử lại sau và không báo đã lưu.
+
+### Sửa 16/12/2026 — Lưu cấu hình hệ thống bị 500 (SYS-SETTINGS-FIX-1216)
+
+- **Lỗi:** `PUT /api/v1/system/settings/{key}` trả **500** với giá trị ngoài 1–366 (ví dụ `deadline.workingMinutes = 3240`, `deadline.dayStartMinute = 480`, `deadline.pauseOnRevision = 0`, `ai.reviewTemperaturePercent = -1`). Nguyên nhân: bảng `analytics.system_settings` còn ràng buộc DB `"Value" BETWEEN 1 AND 366` từ thời chỉ có khóa `analytics.lookbackDays`; SYS-SETTINGS-1212 mở rộng danh mục nhưng không đổi ràng buộc.
+- **Sửa:** migration AnalyticsSystem `20261216022637_SystemSettingValueRange` đổi ràng buộc thành `"Value" BETWEEN -1 AND 1000000` (= khoảng chung của API); khoảng đúng của từng khóa vẫn do `SettingCatalog.Validate` kiểm và trả **400** `system.invalid_setting`. Script tay: `docs/sql/analytics-system-setting-value-range.sql` (idempotent).
+- Request/response không đổi; FE không cần sửa.
+- Dịch vụ đọc giá trị (AIOCR, Workflow, DocumentForm, IAM) nay ghi **một** cảnh báo log khi bắt đầu không đọc được AnalyticsSystem (lỗi mạng hoặc HTTP khác 2xx) và một dòng khi đọc lại được; vẫn giữ giá trị lần đọc trước.
