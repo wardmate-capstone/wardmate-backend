@@ -226,6 +226,8 @@ public sealed class WorkflowDbContext(DbContextOptions<WorkflowDbContext> option
         shift.Property(x => x.WardCode).HasMaxLength(50);
         shift.Property(x => x.CancellationReason).HasMaxLength(2000);
         shift.HasIndex(x => new { x.WardCode, x.OfficerId, x.StartsAtUtc });
+        shift.HasIndex(x => x.CancelledByLeaveId);
+        shift.HasIndex(x => x.CancelledByClosureId);
 
         var lv = b.Entity<OfficerLeave>();
         lv.ToTable("officer_leaves", t => { t.HasCheckConstraint("ck_leave_range", "ends_at_utc > starts_at_utc"); t.HasCheckConstraint("ck_leave_status", "status IN ('PENDING','APPROVED','REJECTED','CANCELLED')"); });

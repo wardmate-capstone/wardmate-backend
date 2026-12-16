@@ -13,6 +13,10 @@ public sealed class OfficerShift
     public Guid? CancelledBy { get; set; }
     public DateTime? CancelledAtUtc { get; set; }
     public string? CancellationReason { get; set; }
+    /// <summary>Ca bị hủy tự động khi duyệt đơn nghỉ này; giữ để thống kê/hạn mức nghỉ vẫn tính đúng ngày nghỉ.</summary>
+    public Guid? CancelledByLeaveId { get; set; }
+    /// <summary>Ca bị hủy tự động khi khai báo ngày đóng cửa/lễ này; khôi phục nếu ngày đó bị hủy.</summary>
+    public Guid? CancelledByClosureId { get; set; }
 }
 
 public sealed class OfficerLeave

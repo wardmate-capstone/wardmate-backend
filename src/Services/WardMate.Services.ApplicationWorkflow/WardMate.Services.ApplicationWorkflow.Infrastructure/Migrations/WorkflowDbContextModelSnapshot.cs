@@ -1278,6 +1278,14 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("cancelled_by");
 
+                    b.Property<Guid?>("CancelledByClosureId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cancelled_by_closure_id");
+
+                    b.Property<Guid?>("CancelledByLeaveId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cancelled_by_leave_id");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
@@ -1310,6 +1318,12 @@ namespace WardMate.Services.ApplicationWorkflow.Infrastructure.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_officer_shifts");
+
+                    b.HasIndex("CancelledByClosureId")
+                        .HasDatabaseName("ix_officer_shifts_cancelled_by_closure_id");
+
+                    b.HasIndex("CancelledByLeaveId")
+                        .HasDatabaseName("ix_officer_shifts_cancelled_by_leave_id");
 
                     b.HasIndex("WardCode", "OfficerId", "StartsAtUtc")
                         .HasDatabaseName("ix_officer_shifts_ward_code_officer_id_starts_at_utc");
