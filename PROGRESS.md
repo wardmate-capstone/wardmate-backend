@@ -6745,3 +6745,18 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **FE handoff:** `docs/fe-handoff-2026-12-16-work-hours-claim.md` gộp phần A (WORK-HOURS-CLAIM) và phần B (SCHEDULE-GAPS): `cancelledShifts`/`restoredShifts`, `409 staffing.closure` + `allowClosure`, `start_in_past`, tải lại lịch sau duyệt nghỉ, ẩn nút xác nhận lịch khi `confirmationRequired=false`.
 - **Chưa kiểm:** nghiệm thu B1–B8 bằng tài khoản thật; sau test hủy ngày đóng cửa/ca/đơn nghỉ tạo thử.
 - **Còn mở:** thư mục tạm `E:\wm-1216b`, `E:\wm-1216c` chưa xóa.
+
+## ASSIGN-GAPS-1216 — Hồ sơ kẹt ở cán bộ không còn xử lý được — 2026-12-16 (UTC+07)
+
+- **Yêu cầu:** phiên Test chuyển 2 lỗ hổng phân công (rà toàn hệ thống 16/12); chủ dự án chọn phương án "Gọn, chỉ Workflow" (không sửa IAM, không event khóa/đổi phường).
+- **Đã làm:**
+  - WF-ASSIGN-RESUBMIT-01: công dân nộp lại khi cán bộ phụ trách đang nghỉ đã duyệt → hệ thống gỡ cán bộ (RELEASE, "Hệ thống"), hồ sơ SUBMITTED không cán bộ; outbox phát cả sự kiện RELEASE và STATUS `resubmitted=true` để Manager được báo (NOTIFY-RESUBMIT-01).
+  - WF-ASSIGN-STRANDED-01: `GET /api/v1/manager/applications/stranded` (lý do NOT_IN_WARD, ACCOUNT_INACTIVE, WARD_MISMATCH, ROLE_MISMATCH, CATEGORY_MISMATCH, APPROVED_LEAVE); `POST /api/v1/manager/applications/stranded/release` `{applicationIds[1..50], reason 5..500}` → 200 `{released, items[{applicationId, released, skipped, status, assignmentVersion}]}`, 400 `dispatch.invalid_input`, 403, 503.
+  - Ghi quyết định WF-PROC-DRAFT-01 (nháp của thủ tục đã ngừng/có bản mới vẫn nộp được).
+- **File mới:** `tests/WardMate.UnitTests/Workflow/StrandedAssignmentTests.cs`.
+- **File sửa:** `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/OfficerShiftGuard.cs`, `.../Application/ReviewHandlers.cs`, `.../Application/DispatchContracts.cs`, `.../Infrastructure/OfficerShiftGuard.cs`, `.../Infrastructure/WorkflowOutbox.cs`, `.../Infrastructure/DispatchService.cs`, `.../API/Controllers/ManagerDispatchController.cs`; `tests/WardMate.UnitTests/Support/FakeShiftGuard.cs`; `docs/system-constraints.md`, `docs/api-guide.md`, `docs/CLAUDE_HANDOFF.md`.
+- **Kiểm tra local:** build Release `-warnaserror -m:1` 0 cảnh báo/0 lỗi; `dotnet test` 438/438 (mới 6: lý do kẹt, danh sách Manager, gỡ hàng loạt + mã bỏ qua, kiểm tra input, nộp lại khi cán bộ nghỉ, nộp lại giữ cán bộ). Chỉ InMemory; khóa dòng/advisory Postgres, gọi IAM thật và gửi thông báo thật chưa kiểm.
+- **Deploy:** chỉ Workflow, không migration/cấu hình. Gateway đã có route `/api/v1/manager/applications/{**catch-all}`.
+- **FE:** màn điều phối thêm cảnh báo + bảng hồ sơ kẹt, nút "Gỡ về hàng chờ" (chọn nhiều, nhập lý do), hiện mã bỏ qua; DOCUMENTS_READY dùng chuyển cán bộ.
+- **Giới hạn:** không gỡ tự động khi IAM khóa tài khoản/đổi phường (cần event IAM — phương án đầy đủ chưa chọn); nộp lại chỉ phát hiện cán bộ đang nghỉ, không phát hiện bị khóa/rời phường.
+- **Commit gợi ý:** `feat(workflow): release on-leave assignee when citizen resubmits` (OfficerShiftGuard ×2, ReviewHandlers, WorkflowOutbox, FakeShiftGuard), `feat(workflow): list and bulk-release applications held by unavailable officers` (DispatchContracts, DispatchService, ManagerDispatchController), `test(workflow): add stranded assignment tests`, `docs: …` từng file.
