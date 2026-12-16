@@ -11,9 +11,9 @@ public sealed record DecideShift(string Decision, string Reason);
 public sealed record MonthlyRevisionView(Guid Id,DateOnly Month,string Status,int Version,string BaseFingerprint,Guid ActorId,string Reason,DateTime? PublishedAtUtc,ScheduleSlot[] Slots);
 public sealed record ScheduleLeaveView(Guid Id,Guid OfficerId,DateTime StartsAtUtc,DateTime EndsAtUtc);
 public sealed record ScheduleClosureView(Guid Id,DateOnly ClosureDate,string? WardCode);
-public sealed record ScheduleReceiptView(Guid OfficerId,DateTime? ConfirmedAtUtc);
+public sealed record ScheduleReceiptView(Guid OfficerId,DateTime? ConfirmedAtUtc,bool AutoConfirmed=false);
 public sealed record MonthlyView(DateOnly Month,ScheduleSlot[] Slots,string BaseFingerprint,MonthlyRevisionView? Draft,
-    ScheduleLeaveView[] Leaves,ScheduleClosureView[] Closures,ScheduleReceiptView[] Confirmations);
+    ScheduleLeaveView[] Leaves,ScheduleClosureView[] Closures,ScheduleReceiptView[] Confirmations,bool ConfirmationRequired=false);
 public sealed record WeekView(int Version,WeekEntry[] Entries);
 public sealed record PreviewView(DateOnly Month,ScheduleSlot[] Slots,DateOnly[] Closures,List<string> Conflicts,string BaseFingerprint);
 public sealed record BulkShiftWindow(TimeOnly Start, TimeOnly End);

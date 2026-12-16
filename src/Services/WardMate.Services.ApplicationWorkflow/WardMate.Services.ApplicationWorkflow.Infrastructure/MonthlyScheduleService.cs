@@ -46,7 +46,17 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
         var closures=await db.CalendarClosures.AsNoTracking().Where(x=>(x.WardCode==null || x.WardCode==ward) && x.CancelledAtUtc==null &&
             x.ClosureDate>=month && x.ClosureDate<month.AddMonths(1)).Select(x=>new ScheduleClosureView(x.Id,x.ClosureDate,x.WardCode)).ToArrayAsync(ct);
         var receipts=await db.ScheduleReceipts.AsNoTracking().Where(x=>x.WardCode==ward && x.Month==month && (a.IsManager || x.OfficerId==a.Id)).ToArrayAsync(ct);
-        var confirmations=slots.GroupBy(x=>x.OfficerId).Select(g=>new ScheduleReceiptView(g.Key,receipts.FirstOrDefault(r=>r.OfficerId==g.Key && r.Fingerprint==Fingerprint(g))?.ConfirmedAtUtc)).ToArray();
+        // WF-WS-17: lịch Manager công bố có hiệu lực ngay, cán bộ không phải xác nhận. Không có biên nhận thì coi như đã nhận
+        // tại thời điểm công bố gần nhất của tháng (hoặc lúc ca được tạo nếu ca thêm lẻ).
+        var publishedAt=await db.ScheduleRevisions.AsNoTracking().Where(x=>x.WardCode==ward && x.Month==month && x.Status=="PUBLISHED")
+            .MaxAsync(x=>(DateTime?)x.PublishedAtUtc,ct);
+        var confirmations=slots.GroupBy(x=>x.OfficerId).Select(g=>
+        {
+            var receipt=receipts.FirstOrDefault(r=>r.OfficerId==g.Key && r.Fingerprint==Fingerprint(g));
+            if(receipt!=null) return new ScheduleReceiptView(g.Key,receipt.ConfirmedAtUtc);
+            var created=rows.Where(r=>r.OfficerId==g.Key).Max(r=>r.CreatedAtUtc);
+            return new ScheduleReceiptView(g.Key,publishedAt is {} p && p>created ? p : created,AutoConfirmed:true);
+        }).ToArray();
         return Ok(new MonthlyView(month,slots,signature,draft==null?null:Revision(draft),leaves,closures,confirmations));
     }
     // Ca có giờ kết thúc nhỏ hơn giờ bắt đầu được hiểu là vắt qua nửa đêm.
