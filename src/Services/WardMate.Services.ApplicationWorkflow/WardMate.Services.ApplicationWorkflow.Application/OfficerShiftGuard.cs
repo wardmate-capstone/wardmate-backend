@@ -8,6 +8,8 @@ public interface IOfficerShiftGuard
 {
     /// <summary>Lý do cán bộ chưa được nhận hồ sơ lúc này (NO_ACTIVE_SHIFT, APPROVED_LEAVE); mảng rỗng nghĩa là được nhận.</summary>
     Task<string[]> ClaimBlockers(Guid officerId, string wardCode, CancellationToken ct);
+    /// <summary>WF-ASSIGN-RESUBMIT-01: cán bộ đang phụ trách hồ sơ nếu người đó đang trong thời gian nghỉ đã duyệt lúc này; null nếu không.</summary>
+    Task<Guid?> AssigneeOnLeave(Guid applicationId, CancellationToken ct);
 }
 
 public static class OfficerShiftMessages

@@ -37,12 +37,19 @@ public static class WorkflowOutboxCapture
             if (applications.TryGetValue(assignment.ApplicationId, out var assignedApplication))
                 Add(db, assignedApplication, assignment.Id, "APPLICATION_ASSIGNED", assignedApplication.Status, assignment.CreatedAt, assignment.FromOfficerId, assignment.Action);
         foreach (var h in db.ChangeTracker.Entries<ApplicationStatusHistory>().Where(e => e.State == EntityState.Added).Select(e => e.Entity).ToArray())
-            if (!assignments.Any(x => x.ApplicationId == h.ApplicationId) && h.ToStatus != ApplicationStates.Draft && applications.TryGetValue(h.ApplicationId, out var a))
+            if (h.ToStatus != ApplicationStates.Draft && applications.TryGetValue(h.ApplicationId, out var a) &&
+                (!assignments.Any(x => x.ApplicationId == h.ApplicationId) || ResubmittedToPool(h, a)))
                 Add(db, a, h.Id, "STATUS", h.ToStatus, h.CreatedAt,
                     resubmitted: h.FromStatus == ApplicationStates.NeedRevision && h.ToStatus == ApplicationStates.Submitted ? true : null);
         foreach (var c in db.ChangeTracker.Entries<ApplicationComment>().Where(e => e.State == EntityState.Added).Select(e => e.Entity).ToArray())
             if (applications.TryGetValue(c.ApplicationId, out var a)) Add(db, a, c.Id, "COMMENT", a.Status, c.CreatedAt);
     }
+    /// <summary>
+    /// WF-ASSIGN-RESUBMIT-01: nộp lại mà hệ thống vừa gỡ cán bộ cũ trong cùng lần lưu → vẫn phát sự kiện STATUS
+    /// (Resubmitted, không cán bộ) để Manager và hàng chờ phường được báo theo NOTIFY-RESUBMIT-01.
+    /// </summary>
+    public static bool ResubmittedToPool(ApplicationStatusHistory h, ApplicationRecord a) =>
+        h.FromStatus == ApplicationStates.NeedRevision && h.ToStatus == ApplicationStates.Submitted && a.AssignedOfficerId is null;
     private static void Add(WorkflowDbContext db, ApplicationRecord a, Guid id, string kind, string status, DateTime now, Guid? previousOfficerId = null, string? assignmentAction = null, bool? resubmitted = null)
     {
         if (string.IsNullOrWhiteSpace(a.WardCode) || db.Outbox.Local.Any(x => x.Id == id)) return;

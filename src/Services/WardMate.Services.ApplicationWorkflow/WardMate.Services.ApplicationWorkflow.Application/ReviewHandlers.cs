@@ -113,7 +113,16 @@ public sealed class ReviewHandlers(IApplicationReviewStore store, TimeProvider c
         return Ok(a);
     }, ct);
 
-    public Task<WorkflowResult<ReviewResultDto>> Handle(ResubmitApplicationCommand r, CancellationToken ct) => store.Mutate(r.Id, a =>
+    /// <summary>WF-ASSIGN-RESUBMIT-01: lý do hệ thống ghi vào lịch sử phân công khi gỡ cán bộ đang nghỉ lúc công dân nộp lại.</summary>
+    public const string ResubmitReleaseReason = "Hệ thống gỡ cán bộ khi công dân nộp lại: cán bộ phụ trách đang trong thời gian nghỉ đã duyệt.";
+    public const string SystemActorName = "Hệ thống";
+    public async Task<WorkflowResult<ReviewResultDto>> Handle(ResubmitApplicationCommand r, CancellationToken ct)
+    {
+        // Đọc trước (ngoài khóa hồ sơ); trong khóa chỉ gỡ nếu hồ sơ vẫn do đúng cán bộ đó phụ trách.
+        var onLeave = await shiftGuard.AssigneeOnLeave(r.Id, ct);
+        return await Resubmit(r, onLeave, ct);
+    }
+    private Task<WorkflowResult<ReviewResultDto>> Resubmit(ResubmitApplicationCommand r, Guid? onLeave, CancellationToken ct) => store.Mutate(r.Id, a =>
     {
         if (a.UserId != r.UserId) return Fail(404, "not_found", "Không tìm thấy hồ sơ của bạn.");
         if (a.Status != ApplicationStates.NeedRevision) return Fail(409, "invalid_status", "Chỉ được nộp lại hồ sơ NEED_REVISION.");
@@ -138,6 +147,9 @@ public sealed class ReviewHandlers(IApplicationReviewStore store, TimeProvider c
         a.Versions.Add(ApplicationSnapshots.Capture(a, r.UserId, now));
         foreach (var comment in a.Comments.Where(x => x.Status == "OPEN" && x.ApplicationVersionId == version.Id))
         { comment.Status = "RESOLVED"; comment.UpdatedAt = now; }
+        // WF-ASSIGN-RESUBMIT-01: cán bộ cũ đang nghỉ đã duyệt → trả hồ sơ về hàng chờ chung để Manager được báo (NOTIFY-RESUBMIT-01).
+        if (onLeave is { } absent && a.AssignedOfficerId == absent)
+            AssignmentHandlers.Record(a, "RELEASE", Guid.Empty, SystemActorName, null, null, ResubmitReleaseReason, now);
         Transition(a, ApplicationStates.Submitted, r.UserId, now, "Công dân nộp lại hồ sơ đã chỉnh sửa.");
         return WorkflowResult<ReviewResultDto>.Ok(new(ApplicationDto.ForApplicant(a), a.AssignedOfficerId, a.ResubmitCount, a.Versions.Max(x => x.VersionNumber)));
     }, ct);
