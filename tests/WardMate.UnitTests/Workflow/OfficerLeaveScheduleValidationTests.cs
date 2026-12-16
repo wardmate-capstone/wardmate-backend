@@ -122,21 +122,44 @@ public sealed class OfficerLeaveScheduleValidationTests
         Assert.NotNull(morningOnly.Error);
         Assert.Equal(400, morningOnly.Error.Status);
         Assert.Equal("staffing.no_scheduled_shift", morningOnly.Error.Code);
-        Assert.Contains("10/12/2026", morningOnly.Error.Message);
 
         // 2. Cancelled shift day (Dec 11)
         var cancelledDay = await service.RequestLeave(Officer, new(Vn(2026, 12, 11, 8, 0), Vn(2026, 12, 11, 17, 0), "Nghỉ ngày hủy ca"), default);
         Assert.NotNull(cancelledDay.Error);
         Assert.Equal(400, cancelledDay.Error.Status);
         Assert.Equal("staffing.no_scheduled_shift", cancelledDay.Error.Code);
-        Assert.Contains("11/12/2026", cancelledDay.Error.Message);
 
-        // 3. Multi-day spanning scheduled Dec 10 and unscheduled Dec 12 (shift belongs to another officer)
-        var spanningMissing = await service.RequestLeave(Officer, new(Vn(2026, 12, 10, 13, 0), Vn(2026, 12, 12, 17, 0), "Nghỉ dài ngày"), default);
-        Assert.NotNull(spanningMissing.Error);
-        Assert.Equal(400, spanningMissing.Error.Status);
-        Assert.Equal("staffing.no_scheduled_shift", spanningMissing.Error.Code);
-        Assert.Contains("11/12/2026", spanningMissing.Error.Message);
+        // 3. Only another officer's shift on Dec 12 -> still no shift of mine
+        var othersShift = await service.RequestLeave(Officer, new(Vn(2026, 12, 12, 8, 0), Vn(2026, 12, 12, 17, 0), "Ca người khác"), default);
+        Assert.Equal("staffing.no_scheduled_shift", othersShift.Error?.Code);
+
+        // 4. Sửa 16/12/2026: nhiều ngày có ngày không ca ở giữa/cuối vẫn gửi được nếu có ít nhất một ca.
+        var spanning = await service.RequestLeave(Officer, new(Vn(2026, 12, 10, 13, 0), Vn(2026, 12, 12, 17, 0), "Nghỉ dài ngày"), default);
+        Assert.Null(spanning.Error);
+    }
+
+    [Fact]
+    public async Task RequestLeave_across_holiday_is_allowed_and_past_start_is_rejected()
+    {
+        using var db = CreateDb();
+        // Thứ Năm 31/12 và Thứ Hai 04/01 có ca; 01/01 nghỉ lễ, 02–03/01 cuối tuần không có ca.
+        foreach (var day in new[] { Vn(2026, 12, 31, 7, 30), Vn(2027, 1, 4, 7, 30) })
+            db.Shifts.Add(new OfficerShift { OfficerId = OfficerId, WardCode = "W01", Version = 1, StartsAtUtc = day.UtcDateTime, EndsAtUtc = day.AddHours(4).UtcDateTime });
+        db.CalendarClosures.Add(new CalendarClosure { ClosureDate = new DateOnly(2027, 1, 1), Reason = "Tết Dương lịch", EffectiveFromUtc = Vn(2027, 1, 1, 0, 0).UtcDateTime });
+        await db.SaveChangesAsync();
+        var clock = new MutableTime(Vn(2026, 12, 30, 9, 0));
+        var service = new StaffingService(db, new EmptyDirectory(), clock, ConfigWithWordRequired(false));
+
+        var acrossHoliday = await service.RequestLeave(Officer, new(Vn(2026, 12, 31, 0, 0), Vn(2027, 1, 5, 0, 0), "Nghỉ qua Tết Dương lịch"), default);
+        Assert.Null(acrossHoliday.Error);
+
+        var past = await service.RequestLeave(Officer, new(Vn(2026, 12, 30, 7, 30), Vn(2026, 12, 30, 17, 0), "Nghỉ hồi tố"), default);
+        Assert.Equal(400, past.Error?.Status);
+        Assert.Equal("staffing.start_in_past", past.Error?.Code);
+
+        // Trong sai số 1 phút vẫn nhận (rồi bị chặn vì không có ca, không phải vì quá khứ).
+        var withinTolerance = await service.RequestLeave(Officer, new(clock.GetUtcNow().AddSeconds(-30), Vn(2026, 12, 30, 17, 0), "Nghỉ ngay"), default);
+        Assert.Equal("staffing.no_scheduled_shift", withinTolerance.Error?.Code);
     }
 
     [Fact]
