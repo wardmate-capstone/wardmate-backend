@@ -29,10 +29,10 @@
 | GET /leaves/{id}/shift-impact | Manager xem các ca chưa hủy và phần thời gian giao với kỳ nghỉ, trả mảng rỗng nếu không giao. API /impact vẫn trả các hồ sơ cán bộ đang giữ. |
 | GET /schedules/{month} | Dùng ngày đầu tháng như 2026-12-01. Manager đọc ca chính thức, draft, nghỉ đã duyệt, ngày đóng cửa, xác nhận và baseFingerprint; cán bộ chỉ xem lịch của mình. |
 | GET /week-pattern | Manager đọc version và entries của mẫu tuần. Phiên bản 0 nếu phường chưa lưu. |
-| PUT /week-pattern | Manager gửi `{expectedVersion,entries:[{day,start,end,officerId}]}`; day theo .NET DayOfWeek (0 Chủ nhật), start/end là giờ địa phương. Tối đa 200 dòng. 409 thì tải lại. |
+| PUT /week-pattern | Manager gửi `{expectedVersion,entries:[{day,start,end,officerId}]}`; day theo .NET DayOfWeek (0 Chủ nhật), start/end là giờ địa phương. Tối đa 200 dòng. Từ 16/12/2026: mỗi cán bộ một ngày tối đa 2 ca và tổng không quá 8 giờ (`400 schedule.daily_hours_exceeded`), cả tuần không quá 48 giờ (`400 schedule.weekly_hours_exceeded`); ca có end < start được tính là vắt qua nửa đêm. 409 thì tải lại. |
 | GET /schedules/{month}/preview | Manager xem trước ca từ mẫu tuần; thêm `copyFrom=2026-11-01` để sao chép theo ngày trong tháng. Trả slots, closures, conflicts, baseFingerprint; chưa ghi ca (tối đa 2000 ca/tháng). |
 | POST /schedules/bulk-assign | Manager xếp lịch hàng loạt theo `year`, `month`, khung giờ 2 ca (`>= 8h/ngày`), `daysOfWeek` (mặc định T2–T6) và chọn tất cả (`applyToAllOfficers: true`) hoặc một số cán bộ (`officerIds`). Truyền `saveDraft: false` để xem trước bảng thống kê từng cán bộ, `saveDraft: true` để lưu thẳng vào bản nháp `DRAFT`. Xem chi tiết bên dưới. |
-| PUT /schedules/{month}/draft | Manager gửi `{expectedVersion,baseFingerprint,slots,reason}`; mỗi slot có shiftId, officerId, startsAt, endsAt, shiftVersion. Dùng ID ổn định từ preview hoặc UUID mới khi thêm ca, giữ ID/version ca cũ. Gửi toàn bộ danh sách dự kiến; tối đa 2000 ca. Ngày có ca bị thêm/sửa phải đủ tổng >= 8 giờ và tuần Thứ Hai–Chủ Nhật (UTC+7) không quá 48 giờ; ngày không sửa (ví dụ còn lại sau khi duyệt nghỉ 1 ca) được giữ nguyên. Ca cũ bị bỏ khỏi danh sách sẽ được hủy lúc công bố. |
+| PUT /schedules/{month}/draft | Manager gửi `{expectedVersion,baseFingerprint,slots,reason}`; mỗi slot có shiftId, officerId, startsAt, endsAt, shiftVersion. Dùng ID ổn định từ preview hoặc UUID mới khi thêm ca, giữ ID/version ca cũ. Gửi toàn bộ danh sách dự kiến; tối đa 2000 ca. Ngày có ca bị thêm/sửa có tổng không quá 8 giờ (từ 16/12/2026, trước đây là tối thiểu 8 giờ) và tuần Thứ Hai–Chủ Nhật (UTC+7) không quá 48 giờ; ngày không sửa (ví dụ còn lại sau khi duyệt nghỉ 1 ca) được giữ nguyên. Ca cũ bị bỏ khỏi danh sách sẽ được hủy lúc công bố. |
 | POST /schedules/{month}/publish | JSON `{revisionId,expectedVersion,allowClosure,reason}`. Manager kiểm tra preview trước khi gửi. 200 khi cả đợt đã ghi; 409 nếu ca/nghỉ/phiên bản/xung đột giờ làm (8h/ngày, 48h/tuần) phát sinh, 422 khi cán bộ không đủ điều kiện. |
 | GET /schedules/{month}/history | Manager xem revision PUBLISHED và BASELINE của ca có sẵn lúc migrate. BASELINE có actorId rỗng (UUID toàn 0) vì không phải lần công bố của người dùng. |
 | POST /schedules/{month}/confirm | Cán bộ gửi `{fingerprint}` từ baseFingerprint của **lịch cá nhân**. Trả biên nhận; gửi lại cùng lịch không nhân đôi. 409 thì tải lại. |
@@ -2943,7 +2943,8 @@ Trang rỗng vẫn 200. `pageSize` 1–100, page 1–1000000.
 `resubmitCount`, `currentVersionNumber`. Ghi lịch sử chuyển trạng thái cùng transaction.
 
 **Dùng sai:** 404 không có hồ sơ; 403 tự nhận hồ sơ của mình/thiếu role;
-409 hồ sơ đã được nhận, đang trạng thái khác hoặc không có snapshot hợp lệ.
+409 hồ sơ đã được nhận, đang trạng thái khác hoặc không có snapshot hợp lệ;
+409 `application.no_active_shift` (từ 16/12/2026) khi cán bộ không đang trong ca làm của phường hoặc đang nghỉ đã duyệt — FE hiện thông báo "Chỉ nhận hồ sơ mới trong ca làm việc", không thử lại tự động. Hồ sơ đã nhận trước đó vẫn xử lý được ngoài ca, ngày nghỉ, ngày lễ.
 Tải lại danh sách khi 409. Hai cán bộ nhận đồng thời chỉ một người thành công.
 
 ### POST /api/v1/officer/applications/{id}/comments
@@ -4238,7 +4239,7 @@ PUT `/api/v1/manager/applications/{id}/assignee`, Bearer role MANAGER + `workflo
 
 `expectedAssignmentVersion` **bắt buộc**, lấy từ summary/detail gần nhất. Lệnh khóa dòng và so sánh version để một yêu cầu giao cũ không biến thành chuyển người sau khi cán bộ vừa nhận. Nếu chưa phân công ở SUBMITTED: chuyển UNDER_REVIEW và ghi ASSIGN. Nếu đang UNDER_REVIEW/NEED_REVISION/DOCUMENTS_READY và có người phụ trách: giữ trạng thái, ghi TRANSFER. Không cho DRAFT/OFFICIALLY_RECEIVED/CANCELLED hoặc hồ sơ cũ không có snapshot nộp. Không thay deadline/pause; không cho Manager xử lý hồ sơ mình nộp.
 
-Cán bộ đích được tra IAM: active, FRONT_DESK_OFFICER, không kiêm MANAGER, cùng phường, không phải công dân nộp hồ sơ. Không ràng buộc lĩnh vực. Trả200 ReviewResultDto;400 `workflow.validation`;403 thiếu quyền;404 ngoài phường/hồ sơ mình;422 `workflow.invalid_assignee`;409 `workflow.same_assignee`, `workflow.assignment_conflict`, `workflow.invalid_status`, `workflow.snapshot_missing`;503 `workflow.iam_unavailable` khi chưa xác minh được IAM. Sửa dữ liệu đích hoặc tải lại sau409; khi503 đợi IAM phục hồi.
+Cán bộ đích được tra IAM: active, FRONT_DESK_OFFICER, không kiêm MANAGER, cùng phường, không phải công dân nộp hồ sơ. Không ràng buộc lĩnh vực. Trả200 ReviewResultDto;400 `workflow.validation`;403 thiếu quyền;404 ngoài phường/hồ sơ mình;422 `workflow.invalid_assignee`; 422 `workflow.officer_unavailable` (từ 16/12/2026) khi cán bộ đích không đang trong ca làm hoặc đang nghỉ đã duyệt — chọn cán bộ khác đang trong ca;409 `workflow.same_assignee`, `workflow.assignment_conflict`, `workflow.invalid_status`, `workflow.snapshot_missing`;503 `workflow.iam_unavailable` khi chưa xác minh được IAM. Sửa dữ liệu đích hoặc tải lại sau409; khi503 đợi IAM phục hồi.
 
 IAM bổ sung GET `/api/v1/manager/officers/{userId}/assignment-context`: Manager có `workflow.assign.manage` tra cán bộ đích, trả200 `{id,fullName,wardCode}`;403 thiếu quyền,404 cán bộ không hợp lệ/ngoài phạm vi. Workflow chuyển tiếp Bearer; không đọc database IAM trực tiếp. Kiểm tra này phản ánh thời điểm IAM trả lời, không phải transaction phân tán khóa tài khoản giữa hai DB.
 
@@ -4745,7 +4746,7 @@ Quyền đọc chung: `workflow.staffing.read`. Quyền quản lý: `workflow.st
 - **Method & Route:** `POST /api/v1/staffing/shifts`
 - **Ai dùng:** Manager có `workflow.staffing.manage`.
 - **Body:** `{ officerId: Guid, startsAt: ISO8601, endsAt: ISO8601 }`.
-- **Kiểm tra nghiệp vụ:** Thời gian bắt đầu ở tương lai; thời lượng ca từ 1 phút đến 24 giờ; tổng thời lượng các ca hoạt động của cán bộ trong ngày bắt đầu (giờ Việt Nam `UTC+07:00`) phải **>= 8 giờ** (`400 staffing.daily_hours_insufficient`) và tổng giờ làm trong tuần Thứ Hai–Chủ Nhật không vượt quá **48 giờ** (`400 staffing.weekly_hours_exceeded`); không trùng ca làm việc khác hoặc khoảng nghỉ đã duyệt của cùng cán bộ (`409 staffing.overlap`); cán bộ thuộc phường quản lý (`422 staffing.officer_ineligible`).
+- **Kiểm tra nghiệp vụ:** Thời gian bắt đầu ở tương lai; thời lượng ca từ 1 phút đến 24 giờ; tổng thời lượng các ca hoạt động của cán bộ trong ngày bắt đầu (giờ Việt Nam `UTC+07:00`) **không quá 8 giờ** (từ 16/12/2026; ca vắt qua nửa đêm chia theo ngày lịch; `400 staffing.daily_hours_exceeded`) và tổng giờ làm trong tuần Thứ Hai–Chủ Nhật không vượt quá **48 giờ** (`400 staffing.weekly_hours_exceeded`); không trùng ca làm việc khác hoặc khoảng nghỉ đã duyệt của cùng cán bộ (`409 staffing.overlap`); cán bộ thuộc phường quản lý (`422 staffing.officer_ineligible`).
 - **Kết quả 200:** `OfficerShift` đã tạo.
 
 #### 7. Hủy ca làm việc
@@ -5688,7 +5689,7 @@ Body `{ "expectedVersion": 3, "reason": "Quay về mặc định" }`. Xóa giá 
   - Khi `saveDraft: true`, trường `draft` chứa đối tượng `MonthlyRevisionView` đã lưu (`status = "DRAFT"`).
   - Ngày đã có ca (trong lịch chính thức hoặc bản `DRAFT` khớp `baseFingerprint` hiện tại), ngày trùng đơn nghỉ phép đã duyệt (`APPROVED`), ngày đóng cửa (`CalendarClosures`), ngày quá khứ hoặc ngày khiến tổng tuần Thứ Hai–Chủ Nhật (`UTC+07:00`) vượt `48 giờ` sẽ được tự động bỏ qua (tăng `skippedDays`, hiển thị lý do ở `statusText` như `"Không thêm: đã có lịch hoặc nghỉ"` hoặc `"Không thêm: đã đủ 48 giờ/tuần"`).
 - **Lỗi thường gặp & cách khắc phục:**
-  - `400 schedule.invalid_month` / `invalid_shifts` / `invalid_shift_time` / `shift_overlap` / `daily_hours_insufficient` / `invalid_days` / `no_officers_selected` / `invalid_officers` / `batch_limit`: kiểm tra năm (`2000–2099`), tháng (`1–12`), đúng 2 ca không chồng chéo trong ngày và tổng thời lượng 2 ca `>= 8 giờ`, chọn ít nhất 1 cán bộ khi `applyToAllOfficers = false`, tổng số ca trong tháng `<= 2000`.
+  - `400 schedule.invalid_month` / `invalid_shifts` / `invalid_shift_time` / `shift_overlap` / `daily_hours_exceeded` / `invalid_days` / `no_officers_selected` / `invalid_officers` / `batch_limit`: kiểm tra năm (`2000–2099`), tháng (`1–12`), đúng 2 ca không chồng chéo trong ngày và tổng thời lượng 2 ca không quá `8 giờ` (từ 16/12/2026), chọn ít nhất 1 cán bộ khi `applyToAllOfficers = false`, tổng số ca trong tháng `<= 2000`.
   - `403 schedule.forbidden`: người dùng không phải `MANAGER` hoặc thiếu `workflow.staffing.manage`.
   - `409 schedule.changed` / `schedule.no_slots_added` / `schedule.conflicts`: lịch chính thức hoặc `DRAFT` đã thay đổi (tải lại tháng/preview để lấy `expectedVersion` và `baseFingerprint` mới), hoặc tất cả các ngày đều đã có lịch/nghỉ không thêm được ca nào khi bấm lưu.
   - `422 schedule.officer_ineligible` / `schedule.no_eligible_officers`: có cán bộ không hoạt động, sai phường hoặc phường chưa có cán bộ đủ điều kiện.
@@ -5700,3 +5701,21 @@ Body `{ "expectedVersion": 3, "reason": "Quay về mặc định" }`. Xóa giá 
 - **Sửa:** migration AnalyticsSystem `20261216022637_SystemSettingValueRange` đổi ràng buộc thành `"Value" BETWEEN -1 AND 1000000` (= khoảng chung của API); khoảng đúng của từng khóa vẫn do `SettingCatalog.Validate` kiểm và trả **400** `system.invalid_setting`. Script tay: `docs/sql/analytics-system-setting-value-range.sql` (idempotent).
 - Request/response không đổi; FE không cần sửa.
 - Dịch vụ đọc giá trị (AIOCR, Workflow, DocumentForm, IAM) nay ghi **một** cảnh báo log khi bắt đầu không đọc được AnalyticsSystem (lỗi mạng hoặc HTTP khác 2xx) và một dòng khi đọc lại được; vẫn giữ giá trị lần đọc trước.
+
+## Giờ làm 8 giờ/ngày, 48 giờ/tuần và chỉ nhận hồ sơ trong ca — 16/12/2026 (WF-WS-09, WF-WS-13)
+
+**Ai bị ảnh hưởng:** Manager xếp lịch; cán bộ tiếp nhận khi bấm "Nhận hồ sơ"; Manager khi giao/chuyển hồ sơ.
+
+**1. Thời giờ làm việc bình thường.** Trước đây hệ thống bắt mỗi ngày có ca phải đủ **ít nhất** 8 giờ, nên không thêm được một ca sáng 4 giờ riêng lẻ. Nay đổi thành **không quá 8 giờ trong 1 ngày** và giữ **không quá 48 giờ trong 1 tuần** (Thứ Hai–Chủ Nhật, giờ Việt Nam). Áp dụng ở:
+- `POST /api/v1/staffing/shifts`: vượt ngày → `400 staffing.daily_hours_exceeded`; vượt tuần → `400 staffing.weekly_hours_exceeded`.
+- `PUT /api/v1/staffing/week-pattern`: `400 schedule.daily_hours_exceeded` / `schedule.weekly_hours_exceeded`.
+- `POST /api/v1/staffing/schedules/bulk-assign`: 2 khung ca cộng lại quá 8 giờ → `400 schedule.daily_hours_exceeded`. Ngày làm tuần vượt 48 giờ vẫn tự bỏ qua như cũ.
+- `PUT /schedules/{month}/draft`, `POST /schedules/{month}/publish`: `409 schedule.conflicts`, `details` chứa `DAILY_HOURS_EXCEEDED:{officerId}:{yyyy-MM-dd}`.
+
+FE đổi mọi chỗ dùng mã cũ `daily_hours_insufficient` / `DAILY_HOURS_INSUFFICIENT` sang mã mới; mã cũ không còn trả về. Lịch đã lưu trước đây không bị sửa; ngày cũ dài hơn 8 giờ chỉ bị báo lỗi khi Manager sửa đúng ngày đó.
+
+**2. Chỉ nhận hồ sơ mới khi đang trong ca.**
+- `POST /api/v1/officer/applications/{id}/assign`: cán bộ không có ca làm đang diễn ra ở phường mình, hoặc đang nghỉ đã duyệt → `409 application.no_active_shift`, hồ sơ vẫn ở SUBMITTED cho người khác nhận. Cách xử lý: nhận lại trong ca; nếu lịch sai thì báo Manager sửa ca.
+- `PUT /api/v1/manager/applications/{id}/assignee`: cán bộ đích không đang trong ca → `422 workflow.officer_unavailable`. Chọn cán bộ khác (danh sách `assignment-candidates` đã lọc theo ca).
+- Hồ sơ **đã nhận** vẫn xử lý được vào ngày nghỉ, ngày lễ, ngoài giờ: nhận xét, yêu cầu bổ sung, xác nhận đủ giấy tờ, tiếp nhận tại quầy, trả lại đều không kiểm tra ca.
+- Không đổi request/response thành công; không cần migration.
