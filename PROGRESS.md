@@ -6695,3 +6695,17 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Không cần:** migration, đổi cấu hình. **Deploy:** chỉ Workflow. **FE:** đổi mã lỗi `daily_hours_*`, hiện thông báo cho `no_active_shift`/`officer_unavailable`.
 - **Giới hạn:** kiểm ca chạy trước khóa ghi hồ sơ; lịch cũ dài hơn 8 giờ/ngày không bị sửa, chỉ báo lỗi khi Manager sửa đúng ngày đó. 8 giờ/48 giờ là hằng số trong code, chưa đưa vào cấu hình Admin.
 - **Commit gợi ý:** `feat(workflow): require active shift to claim or be assigned applications` (guard + handlers + DI), `fix(workflow): cap normal working time at 8h per day and 48h per week` (ShiftDurationRules + services), `test(workflow): cover shift guard and daily hour cap` (từng file test mới riêng), `docs: record WF-WS-13 and WF-WS-09 working hour change`.
+
+## DEPLOY-1216b — Deploy WORK-HOURS-CLAIM-1216 (Workflow) — 2026-12-16 (UTC+07)
+
+- **Git:** 11 commit trên `kha` (`3eed6bb`..`3445b91`), build Release `-warnaserror -m:1` 0/0, `dotnet test` 425/425. Push `kha` `7288025..3445b91` (không force). `main`/`deploy` vẫn ở `7288025`.
+- **Image (local, clone sạch `kha` @ `3445b91` tại `E:\wm-1216b`, `core.longpaths=true`):** `wardmate-application-workflow:workhours-20261216-01`, digest `sha256:b6594932672dc164a8ad04b64d539f9542c213895a237206584a73be17d1e789`. Lần chạy script đầu lỗi vì Docker Desktop chưa chạy; bật Docker rồi build lại trong cùng bản clone.
+- **Trên Azure Cloud Shell:**
+  - Image cũ để rollback: `wardmate-application-workflow@sha256:901fb76d7233f84cd103d7bd3bc3b4b53951f5c1e586890122f7848176412fca` (bản đang chạy sau BULK-SCHEDULE-1214, không phải `reviewai-20261213-01`).
+  - `Staffing__SkipShiftCheck` = `false` → kiểm tra ca có hiệu lực.
+  - `az containerapp update` → `Succeeded`; revision `Healthy`/`Running`; `/health/ready` 200; Gateway `/health` 200.
+  - Không token: `POST /api/v1/officer/applications/{guid}/assign` → 401; `PUT /api/v1/manager/applications/{guid}/assignee` → 401.
+- **Không đổi:** migration, cấu hình, secret. Ảnh Workflow mới cũng mang phần log `RuntimeSettings` của SYS-SETTINGS-FIX-1216.
+- **FE handoff:** `docs/fe-handoff-2026-12-16-work-hours-claim.md` (đổi mã `daily_hours_exceeded`, xử lý `application.no_active_shift`/`workflow.officer_unavailable`, bảng nghiệm thu 7 bước).
+- **Chưa kiểm:** nghiệm thu bằng tài khoản cán bộ/Manager thật (nhận ngoài ca 409, trong ca 200, hồ sơ đã nhận xử lý ngoài ca, giao cho người ngoài ca 422, ca 8h30 → 400, ca 4h → 200).
+- **Còn mở:** thư mục tạm `E:\wm-1216b` chưa xóa.
