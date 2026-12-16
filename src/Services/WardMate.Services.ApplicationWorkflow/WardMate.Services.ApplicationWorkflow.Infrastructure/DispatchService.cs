@@ -135,6 +135,89 @@ public sealed class DispatchService(WorkflowDbContext db, IDispatchDirectory dir
         };
         return WorkflowResult<AssignmentRecord>.Ok(record);
     }
+    // WF-ASSIGN-STRANDED-01: trạng thái còn cán bộ phụ trách; gỡ hàng loạt chỉ cho 3 trạng thái đầu, DOCUMENTS_READY phải chuyển cho người khác.
+    private static readonly string[] HeldStatuses = [ApplicationStates.Submitted, ApplicationStates.UnderReview, ApplicationStates.NeedRevision, ApplicationStates.DocumentsReady];
+    public const int MaxStrandedRelease = 50;
+
+    /// <summary>
+    /// WF-ASSIGN-STRANDED-01: lý do cán bộ đang phụ trách không còn xử lý được hồ sơ của phường. Không xét ca làm:
+    /// ngoài ca vẫn được xử lý hồ sơ đã nhận (WF-CLAIM-SHIFT-01). officer null = không còn trong danh sách cán bộ của phường.
+    /// </summary>
+    public static string[] StrandedReasons(DispatchOfficer? officer, string ward, int? category, bool onLeave) =>
+        new[] { officer is null ? "NOT_IN_WARD" : null,
+            officer is { IsActive: false } ? "ACCOUNT_INACTIVE" : null,
+            officer is not null && officer.WardCode != ward ? "WARD_MISMATCH" : null,
+            officer is not null && !officer.Roles.Contains("FRONT_DESK_OFFICER") ? "ROLE_MISMATCH" : null,
+            officer is not null && category is > 0 && !officer.AssignedCategories.Contains(category.Value) ? "CATEGORY_MISMATCH" : null,
+            onLeave ? "APPROVED_LEAVE" : null }.OfType<string>().ToArray();
+
+    private async Task<HashSet<Guid>> OnLeave(string ward, Guid[] officers, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        return (await db.Leaves.AsNoTracking().Where(x => officers.Contains(x.OfficerId) && x.WardCode == ward && x.Status == "APPROVED" && x.StartsAtUtc <= now && x.EndsAtUtc > now)
+            .Select(x => x.OfficerId).Distinct().ToArrayAsync(ct)).ToHashSet();
+    }
+
+    public async Task<WorkflowResult<StrandedApplication[]>> Stranded(ReviewActor actor, string token, CancellationToken ct)
+    {
+        if (!Manager(actor)) return Fail<StrandedApplication[]>(403, "forbidden", "Cần Manager có phường quản lý.");
+        var held = await Scope(actor).AsNoTracking().Where(x => x.AssignedOfficerId != null && HeldStatuses.Contains(x.Status))
+            .Select(x => new { x.Id, x.ApplicationCode, x.ProcedureTitle, x.Status, Officer = x.AssignedOfficerId!.Value, x.AssignedOfficerName, x.AssignmentVersion, x.DueAtUtc, x.CategoryId })
+            .ToArrayAsync(ct);
+        if (held.Length == 0) return WorkflowResult<StrandedApplication[]>.Ok([]);
+        var officers = (await directory.Officers(token, ct)).ToDictionary(x => x.Id);
+        var leave = await OnLeave(actor.WardCode!, held.Select(x => x.Officer).Distinct().ToArray(), ct);
+        return WorkflowResult<StrandedApplication[]>.Ok(held
+            .Select(x => new StrandedApplication(x.Id, x.ApplicationCode, x.ProcedureTitle, x.Status, x.Officer, x.AssignedOfficerName, x.AssignmentVersion, x.DueAtUtc,
+                StrandedReasons(officers.GetValueOrDefault(x.Officer), actor.WardCode!, x.CategoryId, leave.Contains(x.Officer))))
+            .Where(x => x.Reasons.Length > 0)
+            .OrderBy(x => x.DueAtUtc == null).ThenBy(x => x.DueAtUtc).ThenBy(x => x.Id).ToArray());
+    }
+
+    public async Task<WorkflowResult<StrandedReleaseResult>> ReleaseStranded(ReviewActor actor, StrandedReleaseInput input, string token, CancellationToken ct)
+    {
+        if (!Manager(actor)) return Fail<StrandedReleaseResult>(403, "forbidden", "Cần Manager có phường quản lý.");
+        var ids = (input.ApplicationIds ?? []).Where(x => x != Guid.Empty).Distinct().ToArray();
+        if (ids.Length is 0 or > MaxStrandedRelease || !AssignmentHandlers.ValidReason(input.Reason))
+            return Fail<StrandedReleaseResult>(400, "invalid_input", $"Cần 1–{MaxStrandedRelease} hồ sơ và lý do 5–500 ký tự.");
+        // Kiểm lại phía server với dữ liệu IAM mới nhất; không tin danh sách FE gửi lên.
+        var officers = (await directory.Officers(token, ct)).ToDictionary(x => x.Id);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await StaffingLocks.Ward(db, actor.WardCode!, ct);
+        var apps = new Dictionary<Guid, ApplicationRecord>();
+        foreach (var id in ids.Order())
+        {
+            var app = db.Database.IsRelational()
+                ? await db.Applications.FromSqlInterpolated($"SELECT * FROM applications WHERE id = {id} FOR UPDATE").SingleOrDefaultAsync(ct)
+                : await db.Applications.SingleOrDefaultAsync(x => x.Id == id, ct);
+            if (app is not null && app.WardCode == actor.WardCode && app.UserId != actor.Id && app.Status != ApplicationStates.Draft) apps[id] = app;
+        }
+        var leave = await OnLeave(actor.WardCode!, apps.Values.Where(x => x.AssignedOfficerId != null).Select(x => x.AssignedOfficerId!.Value).Distinct().ToArray(), ct);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var reason = input.Reason!.Trim();
+        var items = new List<StrandedReleaseItem>();
+        foreach (var id in ids)
+        {
+            if (!apps.TryGetValue(id, out var a)) { items.Add(new(id, false, "NOT_FOUND", null, null)); continue; }
+            string? skipped = a.AssignedOfficerId is not { } officer ? "NOT_ASSIGNED"
+                : a.Status == ApplicationStates.DocumentsReady ? "USE_TRANSFER"
+                : !HeldStatuses.Contains(a.Status) ? "INVALID_STATUS"
+                : StrandedReasons(officers.GetValueOrDefault(officer), actor.WardCode!, a.CategoryId, leave.Contains(officer)).Length == 0 ? "OFFICER_AVAILABLE"
+                : null;
+            if (skipped is not null) { items.Add(new(id, false, skipped, a.Status, a.AssignmentVersion)); continue; }
+            if (a.Status == ApplicationStates.UnderReview)
+            {
+                db.StatusHistory.Add(new ApplicationStatusHistory { ApplicationId = a.Id, FromStatus = a.Status, ToStatus = ApplicationStates.Submitted, ChangedBy = actor.Id, Reason = reason, CreatedAt = now });
+                a.Status = ApplicationStates.Submitted;
+            }
+            AssignmentHandlers.Record(a, "RELEASE", actor.Id, actor.FullName, null, null, reason, now);
+            db.AssignmentHistory.Add(a.AssignmentHistory.Last());
+            items.Add(new(id, true, null, a.Status, a.AssignmentVersion));
+        }
+        await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
+        return WorkflowResult<StrandedReleaseResult>.Ok(new(items.Count(x => x.Released), items.ToArray()));
+    }
+
     internal static ApplicationAssignmentHistory RecordAssignment(WorkflowDbContext db, ApplicationRecord app, string action, ReviewActor actor, DispatchOfficer officer, string reason, DateTime now)
     {
         var text = reason.Trim();

@@ -25,6 +25,11 @@ public sealed class ManagerDispatchController(IDispatchService dispatch, Microso
             Response.Headers["X-Staffing-Shift-Check"] = "skipped";
         return Safe(() => dispatch.Candidates(Actor, id, Token, ct));
     }
+    // WF-ASSIGN-STRANDED-01: hồ sơ đang gắn cán bộ không còn xử lý được (khóa, rời phường, mất vai trò/lĩnh vực, đang nghỉ).
+    [HttpGet("stranded")]
+    public Task<IActionResult> Stranded(CancellationToken ct) => Safe(() => dispatch.Stranded(Actor, Token, ct));
+    [HttpPost("stranded/release"), Authorize(Policy = "workflow.dispatch.write"), RequestSizeLimit(16384)]
+    public Task<IActionResult> ReleaseStranded(StrandedReleaseInput input, CancellationToken ct) => Safe(() => dispatch.ReleaseStranded(Actor, input, Token, ct));
     [HttpGet("{id:guid}/assignments")]
     public Task<IActionResult> History(Guid id, CancellationToken ct) => Safe(() => dispatch.History(Actor, id, ct));
     [HttpPost("{id:guid}/assignments"), Authorize(Policy = "workflow.dispatch.write"), RequestSizeLimit(16384)]
