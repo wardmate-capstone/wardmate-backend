@@ -5,7 +5,7 @@ File này gộp hai đợt sửa backend cùng ngày, đều ở dịch vụ App
 | Phần | Mã task | Nội dung | Trạng thái |
 |---|---|---|---|
 | A | `WORK-HOURS-CLAIM-1216` | Giờ làm 8 giờ/ngày, 48 giờ/tuần; chỉ nhận hồ sơ mới khi đang trong ca | Đã deploy 16/12 |
-| B | `SCHEDULE-GAPS-1216` | Ngày lễ hủy/khôi phục ca, duyệt nghỉ hủy ca, không xin nghỉ hồi tố, xin nghỉ qua ngày lễ, bỏ xác nhận lịch | Chờ deploy (backend sẽ báo) |
+| B | `SCHEDULE-GAPS-1216` | Ngày lễ hủy/khôi phục ca, duyệt nghỉ hủy ca, không xin nghỉ hồi tố, xin nghỉ qua ngày lễ, bỏ xác nhận lịch | Đã deploy 16/12 |
 
 Chi tiết API: `docs/api-guide.md`, mục "Giờ làm 8 giờ/ngày, 48 giờ/tuần và chỉ nhận hồ sơ trong ca — 16/12/2026" và "Sửa lỗ hổng lịch làm, ca và nghỉ phép — 16/12/2026". Ràng buộc: `docs/system-constraints.md` WF-WS-09, WF-WS-11, WF-WS-13 → WF-WS-17.
 
@@ -101,7 +101,7 @@ Ca bị hủy tự động có `cancellationReason` dạng "Ngày đóng cửa/n
 | A6 | Manager tạo một ca 4 giờ đơn lẻ | 200 |
 | A7 | Sửa bản nháp lịch tháng làm một ngày vượt 8 giờ | 409 `schedule.conflicts`, `details` có `DAILY_HOURS_EXCEEDED:...` |
 
-**Phần B** (chỉ chạy sau khi backend báo đã deploy SCHEDULE-GAPS-1216)
+**Phần B**
 
 | # | Thao tác | Kết quả mong đợi |
 |---|---|---|
