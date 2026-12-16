@@ -37,14 +37,23 @@ public sealed class RuntimeSettingsStore(IConfiguration config) : IRuntimeSettin
 public sealed record RuntimeSettingValue(string Key, int Value);
 
 // Đọc định kỳ giá trị IT_ADMIN đã đặt từ AnalyticsSystem. Lỗi mạng giữ giá trị cũ; chưa cấu hình thì chỉ dùng cấu hình cũ/mặc định.
-public sealed class RuntimeSettingsPoller(IHttpClientFactory factory, RuntimeSettingsStore store, IConfiguration config) : BackgroundService
+public sealed class RuntimeSettingsPoller(IHttpClientFactory factory, RuntimeSettingsStore store, IConfiguration config,
+    Microsoft.Extensions.Logging.ILogger<RuntimeSettingsPoller>? logger = null) : BackgroundService
 {
     public const string ClientName = "runtime-settings";
+    // SYS-SETTINGS-01: ghi cảnh báo khi bắt đầu đọc lỗi và một dòng khi đọc lại được, không ghi lặp mỗi 30 giây.
+    private bool failing;
+    private void Failed(string reason)
+    {
+        if (!failing) Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<RuntimeSettingsPoller>.Instance,
+            "Runtime settings not refreshed: {Reason}. Keeping the last known values.", reason);
+        failing = true;
+    }
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
-            try { await Refresh(ct); } catch (Exception error) when (error is not OperationCanceledException || !ct.IsCancellationRequested) { }
+            try { await Refresh(ct); } catch (Exception error) when (error is not OperationCanceledException || !ct.IsCancellationRequested) { Failed(error.GetType().Name); }
             try { await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(config.GetValue("RuntimeSettings:RefreshSeconds", 30), 5, 3600)), ct); }
             catch (OperationCanceledException) { return; }
         }
@@ -55,9 +64,11 @@ public sealed class RuntimeSettingsPoller(IHttpClientFactory factory, RuntimeSet
         using var request = new HttpRequestMessage(HttpMethod.Get, "internal/v1/system/settings");
         request.Headers.Add("X-Analytics-Key", config["Analytics:ServiceKey"] ?? "");
         using var response = await factory.CreateClient(ClientName).SendAsync(request, ct);
-        if (!response.IsSuccessStatusCode) return;
+        if (!response.IsSuccessStatusCode) { Failed("HTTP " + (int)response.StatusCode); return; }
         var rows = await response.Content.ReadFromJsonAsync<RuntimeSettingValue[]>(ct) ?? [];
         store.Replace(rows.Where(r => r.Key is not null).GroupBy(r => r.Key).ToDictionary(g => g.Key, g => g.Last().Value));
+        if (failing && logger is not null) Microsoft.Extensions.Logging.LoggerExtensions.LogInformation(logger, "Runtime settings refreshed again ({Count} overrides).", rows.Length);
+        failing = false;
     }
 }
 
