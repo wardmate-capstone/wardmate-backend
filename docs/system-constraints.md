@@ -1655,6 +1655,8 @@ Nguồn: ApplicationConsultation.cs, ConsultationService.cs, DispatchService.cs,
   - Xác nhận sẵn sàng sau hạn: ghi câu trễ hạn vào lịch sử và sự kiện `COMPLETED_LATE`; không chặn thao tác. `lateWorkingMinutes` theo lịch chụp trong hồ sơ, không trừ ngày đóng cửa của phường (có thể lớn hơn thực tế khi có ngày đóng cửa).
   - Giới hạn: hồ sơ cũ không có câu trễ trong lịch sử (không viết lại lịch sử); `UNKNOWN` giữ nguyên cho dữ liệu thiếu căn cứ.
 - Lịch sử: 2026-12-13 (REVIEW-AI-DEADLINE-1213) thêm AI-REVIEW-COMMENT-01, DEADLINE-OUTCOME-01; migration Workflow `CommentSource`. Build 0/0, test 412/412; chưa deploy.
+- **SYS-SETTINGS-01 (sửa 2026-12-16, SYS-SETTINGS-FIX-1216):** ràng buộc DB `ck_system_setting_value` đổi từ `1–366` thành `-1–1000000` (migration `20261216022637_SystemSettingValueRange`). Trước đó mọi giá trị hợp lệ theo danh mục nhưng ngoài 1–366 bị PostgreSQL từ chối (SqlState 23514) → 500. Khoảng từng khóa vẫn kiểm ở `SettingCatalog.Validate`; test `SystemSettingStorageTests` kiểm Min/Max/Default mọi khóa nằm trong ràng buộc DB (kiểm trên model EF, không chạy PostgreSQL thật). `RuntimeSettingsPoller` ghi cảnh báo khi đọc lỗi (một lần cho mỗi đợt lỗi).
+- Lịch sử: 2026-12-16 (SYS-SETTINGS-FIX-1216) sửa ràng buộc giá trị cấu hình; build 0/0, test 414/414; chưa deploy.
 
 ## Xếp lịch làm việc hàng loạt theo tháng (`BULK-SCHEDULE-1214`, 14/12/2026)
 
