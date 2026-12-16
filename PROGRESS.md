@@ -6760,3 +6760,16 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **FE:** màn điều phối thêm cảnh báo + bảng hồ sơ kẹt, nút "Gỡ về hàng chờ" (chọn nhiều, nhập lý do), hiện mã bỏ qua; DOCUMENTS_READY dùng chuyển cán bộ.
 - **Giới hạn:** không gỡ tự động khi IAM khóa tài khoản/đổi phường (cần event IAM — phương án đầy đủ chưa chọn); nộp lại chỉ phát hiện cán bộ đang nghỉ, không phát hiện bị khóa/rời phường.
 - **Commit gợi ý:** `feat(workflow): release on-leave assignee when citizen resubmits` (OfficerShiftGuard ×2, ReviewHandlers, WorkflowOutbox, FakeShiftGuard), `feat(workflow): list and bulk-release applications held by unavailable officers` (DispatchContracts, DispatchService, ManagerDispatchController), `test(workflow): add stranded assignment tests`, `docs: …` từng file.
+
+## DEPLOY-1216d — Deploy ASSIGN-GAPS-1216 (Workflow) — 2026-12-16 (UTC+07)
+
+- **Git:** 7 commit trên `kha` (`d6709fd`..`c2b78a4`), build Release `-warnaserror -m:1` 0/0, `dotnet test` 438/438. Push `kha` `7efb893..c2b78a4` (không force). `main`/`deploy` vẫn ở `7efb893`.
+- **Image (local, clone sạch `kha` @ `c2b78a4` tại `E:\wm-1216d`):** `wardmate-application-workflow:assigngaps-20261216-01`, digest `sha256:3cbe55c253279fb39267e383690c143cdfa30bf52313a04c0c901a85b861a20e`.
+- **Trên Azure Cloud Shell:**
+  - Image cũ để rollback: `wardmate-application-workflow@sha256:0f5dda58e6e946c43a731be8cc00e697b76cd597c72fa7d846df977e2ee41895` (`schedgaps-20261216-01`).
+  - `az containerapp update` → `Succeeded`; revision `Healthy`/`Running`; `/health/ready` 200; Gateway `/health` 200.
+  - Không token: `GET /api/v1/manager/applications/stranded` → 401; `POST /api/v1/manager/applications/stranded/release` → 401.
+- **Không đổi:** migration, cấu hình, secret.
+- **FE handoff:** `docs/fe-handoff-2026-12-16-stranded-assignments.md` (cảnh báo + bảng hồ sơ kẹt dịch mã `reasons`, nút "Gỡ về hàng chờ" chọn nhiều + lý do, dịch mã `skipped`, `USE_TRANSFER` dùng API chuyển cán bộ, bảng nghiệm thu 6 bước).
+- **Chưa kiểm:** nghiệm thu bằng tài khoản Manager thật; sau test mở khóa cán bộ test.
+- **Còn mở:** thư mục tạm `E:\wm-1216b`, `E:\wm-1216c`, `E:\wm-1216d` chưa xóa.
