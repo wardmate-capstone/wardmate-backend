@@ -6648,3 +6648,14 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Không đổi:** cấu hình, secret.
 - **Chưa kiểm:** chưa dùng tài khoản cán bộ để xem trường `deadlineOutcome` trong danh sách và `findings` của dossier-assist.
 - **Còn mở:** khóa `ai.dailyCitizenAssistPerUser` trên Azure vẫn là 5, cần IT_ADMIN gọi `POST /api/v1/system/settings/ai.dailyCitizenAssistPerUser/reset`. Thư mục tạm `E:\wm-1213b` chưa xóa.
+
+## SYS-SETTINGS-FIX-1216 — Lưu cấu hình hệ thống bị 500 do ràng buộc DB cũ — 2026-12-16 (UTC+07)
+
+- **Yêu cầu:** FE báo ngày 15/12: `PUT /api/v1/system/settings/{key}` trả 500 cho `deadline.dayStartMinute`, `deadline.pauseOnRevision = 0`, `deadline.workingMinutes = 3240`; lưu được 5 và 63.
+- **Nguyên nhân (đã xác nhận trong source):** `AnalyticsDbContext` và migration `20261102021643_SystemAdministrationAudit` còn `ck_system_setting_value` = `"Value" BETWEEN 1 AND 366`; SYS-SETTINGS-1212 ghi "không migration" nên bỏ sót. Lỗi do phiên WardMate Code. Chưa tra log Azure theo traceId FE gửi.
+- **Sửa:** ràng buộc thành `-1–1000000` + migration `20261216022637_SystemSettingValueRange`; script idempotent `docs/sql/analytics-system-setting-value-range.sql`. `RuntimeSettingsPoller` ghi cảnh báo khi đọc lỗi (theo đề nghị FE).
+- **File mới:** `src/Services/WardMate.Services.AnalyticsSystem/WardMate.Services.AnalyticsSystem.Infrastructure/Migrations/Analytics/20261216022637_SystemSettingValueRange.cs` (+ `.Designer.cs`); `docs/sql/analytics-system-setting-value-range.sql`; `tests/WardMate.UnitTests/Analytics/SystemSettingStorageTests.cs`.
+- **File sửa:** `.../AnalyticsSystem.Infrastructure/AnalyticsDbContext.cs`, `.../Migrations/Analytics/AnalyticsDbContextModelSnapshot.cs`; `src/BuildingBlocks/WardMate.RuntimeSettings/RuntimeSettings.cs`; `docs/api-guide.md`, `docs/system-constraints.md`, `docs/CLAUDE_HANDOFF.md`.
+- **Kiểm tra local:** build Release `-warnaserror` 0/0; `dotnet test` 414/414 (2 ca mới: Min/Max/Default mọi khóa + 0, -1, 480, 990, 3240 nằm trong ràng buộc của model EF; poller lỗi HTTP 500 giữ giá trị cũ, cảnh báo đúng 1 lần, log khi hồi phục). **Không có test PostgreSQL thật** (dự án chỉ có test đơn vị) — nghiệm thu trên Azure theo mục 6 yêu cầu FE.
+- **Deploy:** AnalyticsSystem (migration — `Database__AutoMigrate` hoặc chạy script SQL trên DB Analytics). Thư viện RuntimeSettings đổi nên AIOCR, Workflow, DocumentForm, IAM chỉ cần build lại nếu muốn có log cảnh báo; không bắt buộc để hết lỗi 500.
+- **Commit gợi ý:** `fix(analytics): widen system setting value check for full catalog` (DbContext + migration + snapshot), `docs(sql): add analytics system setting range script`, `feat(shared): log runtime settings refresh failures`, `test(analytics): cover system setting storage range`, `docs: record system settings 500 fix`.
