@@ -30,14 +30,21 @@ public static class StaffingLocks
         return reasons.ToArray();
     }
 
-    public static async Task<DateOnly?> FindMissingScheduleDayAsync(
+    /// <summary>
+    /// WF-WS-14 + WF-WS-11 (sửa 16/12/2026): trả (mã, thông điệp) nếu khoảng xin nghỉ bắt đầu trong quá khứ
+    /// hoặc không giao với ca làm nào; null nếu hợp lệ. Ngày lễ/không có ca nằm giữa khoảng nghỉ được bỏ qua.
+    /// </summary>
+    public static async Task<(string Code, string Message)?> LeaveWindowProblemAsync(
         WorkflowDbContext db,
         Guid officerId,
         string wardCode,
         DateTime startsAtUtc,
         DateTime endsAtUtc,
+        DateTime nowUtc,
         CancellationToken ct)
     {
+        if (LeaveRequestRules.StartsInPast(startsAtUtc, nowUtc))
+            return (LeaveRequestRules.PastStartCode, LeaveRequestRules.PastStartMessage);
         var activeShifts = await db.Shifts.AsNoTracking()
             .Where(x => x.WardCode == wardCode
                 && x.OfficerId == officerId
@@ -46,7 +53,20 @@ public static class StaffingLocks
                 && x.EndsAtUtc > startsAtUtc)
             .Select(x => new ShiftDurationRules.Interval(x.Id, x.OfficerId, x.StartsAtUtc, x.EndsAtUtc))
             .ToArrayAsync(ct);
-        return ShiftDurationRules.FindMissingScheduleDay(startsAtUtc, endsAtUtc, activeShifts);
+        return LeaveRequestRules.HasAnyShift(startsAtUtc, endsAtUtc, activeShifts)
+            ? null
+            : (LeaveRequestRules.NoShiftCode, LeaveRequestRules.NoShiftMessage);
+    }
+
+    /// <summary>Ngày đóng cửa còn hiệu lực (toàn quốc hoặc của phường) giao với khoảng thời gian, theo ngày UTC+07.</summary>
+    public static async Task<DateOnly?> ClosureHitAsync(WorkflowDbContext db, string wardCode, DateTime startsAtUtc, DateTime endsAtUtc, CancellationToken ct)
+    {
+        var first = ShiftDurationRules.LocalDay(startsAtUtc);
+        var last = ShiftDurationRules.InclusiveEndLocalDay(startsAtUtc, endsAtUtc);
+        var dates = await db.CalendarClosures.AsNoTracking()
+            .Where(x => x.CancelledAtUtc == null && (x.WardCode == null || x.WardCode == wardCode) && x.ClosureDate >= first && x.ClosureDate <= last)
+            .Select(x => x.ClosureDate).OrderBy(x => x).ToArrayAsync(ct);
+        return dates.Length == 0 ? null : dates[0];
     }
 }
 
@@ -89,8 +109,12 @@ public sealed class StaffingService(WorkflowDbContext db, IDispatchDirectory dir
         if (target is null || !target.IsActive || target.WardCode != a.WardCode || !target.Roles.Contains("FRONT_DESK_OFFICER") || target.Roles.Contains("MANAGER"))
             return Fail<OfficerShift>(422, "officer_ineligible", "Cần cán bộ hoạt động thuộc phường quản lý.");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await CalendarLocks.Read(db, ct);
         await StaffingLocks.Ward(db, a.WardCode!, ct);
         var start = input.StartsAt.UtcDateTime; var end = input.EndsAt.UtcDateTime;
+        // WF-WS-15: giống công bố lịch tháng, ca rơi vào ngày đóng cửa/lễ cần Manager xác nhận ngoại lệ (allowClosure).
+        if (!input.AllowClosure && await StaffingLocks.ClosureHitAsync(db, a.WardCode!, start, end, ct) is { } closureDay)
+            return Fail<OfficerShift>(409, "closure", $"Ngày {closureDay:dd/MM/yyyy} là ngày đóng cửa/nghỉ lễ; gửi allowClosure=true nếu thật sự cần xếp ca.");
         var targetDay = ShiftDurationRules.LocalDay(start);
         var weekStart = ShiftDurationRules.WeekStart(targetDay);
         var weekEnd = ShiftDurationRules.WeekStart(ShiftDurationRules.InclusiveEndLocalDay(start, end)).AddDays(7);
@@ -189,7 +213,7 @@ public sealed class StaffingService(WorkflowDbContext db, IDispatchDirectory dir
         var relevantShifts = await db.Shifts.AsNoTracking()
             .Where(x => x.WardCode == a.WardCode
                 && (!targetOfficerId.HasValue || x.OfficerId == targetOfficerId.Value)
-                && (x.CancelledAtUtc == null || approvedLeaveShiftIds.Contains(x.Id))
+                && (x.CancelledAtUtc == null || approvedLeaveShiftIds.Contains(x.Id) || (x.CancelledByLeaveId != null && approvedLeaveIds.Contains(x.CancelledByLeaveId.Value)))
                 && x.StartsAtUtc < periodEndUtc && x.EndsAtUtc > periodStartUtc)
             .Select(x => new LeaveStatisticsCalculator.ShiftSlice(x.OfficerId, x.StartsAtUtc, x.EndsAtUtc))
             .ToArrayAsync(ct);
@@ -232,9 +256,8 @@ public sealed class StaffingService(WorkflowDbContext db, IDispatchDirectory dir
             return Fail<OfficerLeave>(400, "invalid_input", "Cần khoảng nghỉ chưa kết thúc, tối đa 93 ngày và lý do tối đa 2000 ký tự.");
         await using var tx = await db.Database.BeginTransactionAsync(ct); await StaffingLocks.Ward(db, a.WardCode!, ct);
         var start = input.StartsAt.UtcDateTime; var end = input.EndsAt.UtcDateTime;
-        var missingDay = await StaffingLocks.FindMissingScheduleDayAsync(db, a.Id, a.WardCode!, start, end, ct);
-        if (missingDay is { } day)
-            return Fail<OfficerLeave>(400, "no_scheduled_shift", $"Ngày {day:dd/MM/yyyy} bạn chưa có lịch làm việc trong khung giờ xin nghỉ; chỉ được xin nghỉ vào ngày đã có lịch làm.");
+        if (await StaffingLocks.LeaveWindowProblemAsync(db, a.Id, a.WardCode!, start, end, clock.GetUtcNow().UtcDateTime, ct) is { } problem)
+            return Fail<OfficerLeave>(400, problem.Code, problem.Message);
         var quotaError = await LeaveQuotaService.ValidateAgainstQuotaAsync(db, a.WardCode!, a.Id, start, end, includePending: true, ct: ct);
         if (quotaError is not null)
             return Fail<OfficerLeave>(400, quotaError.Code, quotaError.Message);
@@ -264,7 +287,14 @@ public sealed class StaffingService(WorkflowDbContext db, IDispatchDirectory dir
         }
         db.LeaveDecisions.Add(new OfficerLeaveDecision { LeaveId = item.Id, ActorId = a.Id, Version = item.Version + 1, FromStatus = item.Status,
             ToStatus = input.Decision, Reason = input.Reason.Trim(), CreatedAtUtc = clock.GetUtcNow().UtcDateTime });
+        var wasApproved = item.Status == "APPROVED";
         item.Status = input.Decision; item.Version++; item.DecidedBy = a.Id; item.DecidedAtUtc = clock.GetUtcNow().UtcDateTime; item.DecisionReason = input.Reason.Trim();
+        // WF-WS-16: duyệt nghỉ thì hủy ca nằm trọn trong khoảng nghỉ (giữ liên kết để thống kê/hạn mức vẫn tính);
+        // Manager hủy đơn đã duyệt thì khôi phục các ca chưa bắt đầu.
+        if (input.Decision == "APPROVED")
+            await ShiftAutoCancel.ForLeaveAsync(db, item, a.Id, item.DecidedAtUtc.Value, ct);
+        else if (wasApproved && input.Decision == "CANCELLED")
+            await ShiftAutoCancel.RestoreForLeaveAsync(db, item.Id, item.DecidedAtUtc.Value, ct);
         WorkflowOutboxCapture.Staffing(db,item.WardCode,item.Id,item.OfficerId,"LEAVE_DECIDED",!a.IsManager,item.DecidedAtUtc.Value);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return WorkflowResult<OfficerLeave>.Ok(item);
     }

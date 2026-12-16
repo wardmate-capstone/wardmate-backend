@@ -2,7 +2,7 @@ using WardMate.Services.ApplicationWorkflow.Domain;
 
 namespace WardMate.Services.ApplicationWorkflow.Application;
 
-public sealed record ShiftInput(Guid OfficerId, DateTimeOffset StartsAt, DateTimeOffset EndsAt);
+public sealed record ShiftInput(Guid OfficerId, DateTimeOffset StartsAt, DateTimeOffset EndsAt, bool AllowClosure = false);
 public sealed record LeaveInput(DateTimeOffset StartsAt, DateTimeOffset EndsAt, string Reason);
 public sealed record LeaveDecisionInput(int ExpectedVersion, string Decision, string Reason);
 public sealed record StaffingReason(string Reason);

@@ -262,7 +262,7 @@ public sealed class LeaveQuotaService(WorkflowDbContext db, IDispatchDirectory d
         var shifts = await db.Shifts.AsNoTracking()
             .Where(x => x.WardCode == wardCode
                 && (!officerId.HasValue || x.OfficerId == officerId.Value)
-                && (x.CancelledAtUtc == null || approvedLeaveShiftIds.Contains(x.Id))
+                && (x.CancelledAtUtc == null || approvedLeaveShiftIds.Contains(x.Id) || (x.CancelledByLeaveId != null && approvedLeaveIds.Contains(x.CancelledByLeaveId.Value)))
                 && x.StartsAtUtc < yearEndUtc && x.EndsAtUtc > yearStartUtc)
             .Select(x => new LeaveStatisticsCalculator.ShiftSlice(x.OfficerId, x.StartsAtUtc, x.EndsAtUtc))
             .ToArrayAsync(ct);
