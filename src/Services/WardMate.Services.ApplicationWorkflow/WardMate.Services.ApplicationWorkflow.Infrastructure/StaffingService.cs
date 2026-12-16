@@ -108,9 +108,9 @@ public sealed class StaffingService(WorkflowDbContext db, IDispatchDirectory dir
         var shiftLimitFailure = ShiftDurationRules.CheckDailyMaxShifts(projected.Where(x => ShiftDurationRules.LocalDay(x.StartsAtUtc) == targetDay));
         if (shiftLimitFailure is { } limitDay)
             return Fail<OfficerShift>(400, "daily_shift_limit_exceeded", $"Ngày {limitDay.Day:dd/MM/yyyy} cán bộ chỉ được xếp tối đa {ShiftDurationRules.MaxDailyShifts} ca làm việc.");
-        var dailyFailure = ShiftDurationRules.CheckDailyMinimum(projected.Where(x => ShiftDurationRules.LocalDay(x.StartsAtUtc) == targetDay));
+        var dailyFailure = ShiftDurationRules.CheckDailyMaximum(projected, ShiftDurationRules.DaysCovered(start, end));
         if (dailyFailure is { } day)
-            return Fail<OfficerShift>(400, "daily_hours_insufficient", $"Tổng thời lượng ca làm trong ngày {day.Day:dd/MM/yyyy} phải đạt ít nhất 8 giờ.");
+            return Fail<OfficerShift>(400, "daily_hours_exceeded", $"Tổng thời lượng ca làm trong ngày {day.Day:dd/MM/yyyy} không được vượt quá 8 giờ.");
         var weeklyFailure = ShiftDurationRules.CheckWeeklyMaximum(projected, ShiftDurationRules.CoveredWeeks(start, end));
         if (weeklyFailure is { } week)
             return Fail<OfficerShift>(400, "weekly_hours_exceeded", $"Tổng thời lượng ca làm trong tuần từ {week.WeekStart:dd/MM/yyyy} đến {week.WeekStart.AddDays(6):dd/MM/yyyy} không được vượt quá 48 giờ.");

@@ -2,12 +2,13 @@ namespace WardMate.Services.ApplicationWorkflow.Application;
 
 /// <summary>
 /// Kiểm tra quy tắc thời lượng ca làm theo giờ Việt Nam (UTC+07:00):
-/// tổng thời lượng các ca trong một ngày có ca làm phải &gt;= 8 giờ và tổng giờ làm trong tuần (Thứ Hai–Chủ Nhật) &lt;= 48 giờ.
+/// thời giờ làm việc bình thường không quá 8 giờ trong 1 ngày và không quá 48 giờ trong 1 tuần (Thứ Hai–Chủ Nhật).
+/// Giờ của ca vắt qua nửa đêm được chia theo từng ngày lịch.
 /// </summary>
 public static class ShiftDurationRules
 {
     public static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
-    public static readonly TimeSpan MinimumDailyDuration = TimeSpan.FromHours(8);
+    public static readonly TimeSpan MaximumDailyDuration = TimeSpan.FromHours(8);
     public static readonly TimeSpan MaximumWeeklyDuration = TimeSpan.FromHours(48);
     public const int MaxDailyShifts = 2;
 
@@ -44,15 +45,32 @@ public static class ShiftDurationRules
     public static DateOnly InclusiveEndLocalDay(DateTime startsAtUtc, DateTime endsAtUtc) =>
         endsAtUtc > startsAtUtc ? LocalDay(endsAtUtc.AddTicks(-1)) : LocalDay(startsAtUtc);
 
-    public static (DateOnly Day, TimeSpan Total)? CheckDailyMinimum(IEnumerable<Interval> dayShifts)
+    /// <summary>Trả về ngày đầu tiên có tổng giờ ca vượt 8 giờ; chỉ xét các ngày lịch mà danh sách ca chạm tới.</summary>
+    public static (DateOnly Day, TimeSpan Total)? CheckDailyMaximum(IEnumerable<Interval> shifts, IEnumerable<DateOnly>? onlyDays = null)
     {
-        foreach (var group in dayShifts.GroupBy(x => LocalDay(x.StartsAtUtc)))
+        var all = shifts as Interval[] ?? shifts.ToArray();
+        var days = (onlyDays ?? all.SelectMany(s => DaysCovered(s.StartsAtUtc, s.EndsAtUtc))).Distinct().OrderBy(d => d);
+        foreach (var day in days)
         {
-            var total = TimeSpan.Zero;
-            foreach (var s in group) total += s.EndsAtUtc - s.StartsAtUtc;
-            if (total < MinimumDailyDuration) return (group.Key, total);
+            var total = DailyTotal(all, day);
+            if (total > MaximumDailyDuration) return (day, total);
         }
         return null;
+    }
+
+    public static TimeSpan DailyTotal(IEnumerable<Interval> shifts, DateOnly day)
+    {
+        var dayStart = UtcStartOfLocalDay(day);
+        var dayEnd = UtcStartOfLocalDay(day.AddDays(1));
+        var total = TimeSpan.Zero;
+        foreach (var s in shifts) total += OverlapDuration(s.StartsAtUtc, s.EndsAtUtc, dayStart, dayEnd);
+        return total;
+    }
+
+    public static IEnumerable<DateOnly> DaysCovered(DateTime startsAtUtc, DateTime endsAtUtc)
+    {
+        var last = InclusiveEndLocalDay(startsAtUtc, endsAtUtc);
+        for (var d = LocalDay(startsAtUtc); d <= last; d = d.AddDays(1)) yield return d;
     }
 
     public static TimeSpan OverlapDuration(DateTime aStart, DateTime aEnd, DateTime bStart, DateTime bEnd)

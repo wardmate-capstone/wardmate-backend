@@ -49,6 +49,8 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
         var confirmations=slots.GroupBy(x=>x.OfficerId).Select(g=>new ScheduleReceiptView(g.Key,receipts.FirstOrDefault(r=>r.OfficerId==g.Key && r.Fingerprint==Fingerprint(g))?.ConfirmedAtUtc)).ToArray();
         return Ok(new MonthlyView(month,slots,signature,draft==null?null:Revision(draft),leaves,closures,confirmations));
     }
+    // Ca có giờ kết thúc nhỏ hơn giờ bắt đầu được hiểu là vắt qua nửa đêm.
+    private static double WeekEntryHours(WeekEntry e)=>(e.End>e.Start?e.End-e.Start:e.End-e.Start+TimeSpan.FromHours(24)).TotalHours;
     public async Task<WorkflowResult<object>> Week(ReviewActor a,WeekEdit? edit,CancellationToken ct)
     {
         if(!Manager(a)) return Forbidden();
@@ -61,6 +63,10 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
                 return Fail(400,"invalid_week","Mẫu tuần không hợp lệ hoặc quá 200 dòng.");
             if(edit.Entries.GroupBy(x=>(x.OfficerId,x.Day)).Any(g=>g.Count()>ShiftDurationRules.MaxDailyShifts))
                 return Fail(400,"daily_shift_limit_exceeded",$"Mỗi cán bộ chỉ được xếp tối đa {ShiftDurationRules.MaxDailyShifts} ca làm mỗi ngày.");
+            if(edit.Entries.GroupBy(x=>(x.OfficerId,x.Day)).Any(g=>g.Sum(e=>WeekEntryHours(e))>ShiftDurationRules.MaximumDailyDuration.TotalHours))
+                return Fail(400,"daily_hours_exceeded","Tổng thời lượng ca của một cán bộ trong một ngày không được vượt quá 8 giờ.");
+            if(edit.Entries.GroupBy(x=>x.OfficerId).Any(g=>g.Sum(e=>WeekEntryHours(e))>ShiftDurationRules.MaximumWeeklyDuration.TotalHours))
+                return Fail(400,"weekly_hours_exceeded","Tổng thời lượng ca của một cán bộ trong mẫu tuần không được vượt quá 48 giờ.");
             if(w==null){w=new WeekPattern {WardCode=a.WardCode!};db.WeekPatterns.Add(w);}
             w.Version++; w.EntriesJson=JsonSerializer.Serialize(edit.Entries); await db.SaveChangesAsync(ct);
         }
@@ -295,8 +301,8 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
             return (default, Fail(400, "shift_overlap", "Thời gian của 2 ca không được chồng chéo lên nhau."));
 
         var totalDuration = (ordered[0].End - ordered[0].Start) + (ordered[1].End - ordered[1].Start);
-        if (totalDuration < ShiftDurationRules.MinimumDailyDuration)
-            return (default, Fail(400, "daily_hours_insufficient", "Tổng thời lượng của 2 ca phải đạt tối thiểu 8 giờ mỗi ngày."));
+        if (totalDuration > ShiftDurationRules.MaximumDailyDuration)
+            return (default, Fail(400, "daily_hours_exceeded", "Tổng thời lượng của 2 ca không được vượt quá 8 giờ mỗi ngày."));
 
         HashSet<DayOfWeek> activeDays;
         if (input.DaysOfWeek is null || input.DaysOfWeek.Length == 0)
@@ -445,8 +451,8 @@ public sealed class MonthlyScheduleService(WorkflowDbContext db, TimeProvider cl
                 .ToArray();
             if (ShiftDurationRules.CheckDailyMaxShifts(dayIntervals) is { } limitDay)
                 errors.Add($"DAILY_SHIFT_LIMIT_EXCEEDED:{group.Key.OfficerId}:{limitDay.Day:yyyy-MM-dd}");
-            var failure = ShiftDurationRules.CheckDailyMinimum(dayIntervals);
-            if (failure is { } day) errors.Add($"DAILY_HOURS_INSUFFICIENT:{group.Key.OfficerId}:{day.Day:yyyy-MM-dd}");
+            var failure = ShiftDurationRules.CheckDailyMaximum(dayIntervals);
+            if (failure is { } day) errors.Add($"DAILY_HOURS_EXCEEDED:{group.Key.OfficerId}:{day.Day:yyyy-MM-dd}");
         }
 
         var slotsByOfficer = slots.ToLookup(s => s.OfficerId);
