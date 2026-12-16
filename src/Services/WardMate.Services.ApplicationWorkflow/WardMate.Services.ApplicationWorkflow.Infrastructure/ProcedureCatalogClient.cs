@@ -50,6 +50,7 @@ public static class WorkflowInfrastructureRegistration
         services.AddScoped<IStaffingService, StaffingService>();
         services.AddScoped<ILeaveQuotaService, LeaveQuotaService>();
         services.Configure<StaffingOptions>(config.GetSection(StaffingOptions.SectionName));
+        services.AddScoped<IOfficerShiftGuard, OfficerShiftGuard>();
         services.AddScoped<ILeaveDrafts, LeaveDraftService>();
         services.AddScoped<IMonthlySchedules, MonthlyScheduleService>();
         if (!string.IsNullOrWhiteSpace(config["AzureBlob:ConnectionString"]))

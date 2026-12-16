@@ -10,7 +10,7 @@ public sealed record OfficerTarget(Guid Id, string? FullName, string? WardCode);
 public sealed record ReleaseApplicationCommand(ReviewActor Actor, Guid Id, ReleaseApplicationInput Input, bool AsManager = false) : IRequest<WorkflowResult<ReviewResultDto>>;
 public sealed record ManageAssigneeCommand(ReviewActor Actor, Guid Id, ManageAssigneeInput Input, OfficerTarget Target) : IRequest<WorkflowResult<ReviewResultDto>>;
 
-public sealed class AssignmentHandlers(IApplicationReviewStore store, TimeProvider clock) :
+public sealed class AssignmentHandlers(IApplicationReviewStore store, TimeProvider clock, IOfficerShiftGuard shiftGuard) :
     IRequestHandler<ReleaseApplicationCommand, WorkflowResult<ReviewResultDto>>,
     IRequestHandler<ManageAssigneeCommand, WorkflowResult<ReviewResultDto>>
 {
@@ -49,7 +49,16 @@ public sealed class AssignmentHandlers(IApplicationReviewStore store, TimeProvid
         Record(a, "RELEASE", r.Actor.Id, r.Actor.FullName, null, null, r.Input.Reason.Trim(), now);
         return Ok(a);
     }, ct);
-    public Task<WorkflowResult<ReviewResultDto>> Handle(ManageAssigneeCommand r, CancellationToken ct) => store.Mutate(r.Id, a =>
+    public async Task<WorkflowResult<ReviewResultDto>> Handle(ManageAssigneeCommand r, CancellationToken ct)
+    {
+        // WF-CLAIM-SHIFT-01: cán bộ được giao/chuyển hồ sơ phải đang trong ca làm, giống API điều phối.
+        if (r.Actor.IsManager && !string.IsNullOrWhiteSpace(r.Actor.WardCode) && r.Target.Id == r.Input.OfficerId && r.Input.OfficerId != Guid.Empty &&
+            (await shiftGuard.ClaimBlockers(r.Target.Id, r.Actor.WardCode, ct)).Length > 0)
+            return Fail(422, OfficerShiftMessages.TargetCode, OfficerShiftMessages.Target);
+        return await Manage(r, ct);
+    }
+
+    private Task<WorkflowResult<ReviewResultDto>> Manage(ManageAssigneeCommand r, CancellationToken ct) => store.Mutate(r.Id, a =>
     {
         if (!ValidReason(r.Input.Reason) || r.Input.ExpectedAssignmentVersion is null or < 0 || r.Input.OfficerId == Guid.Empty)
             return Fail(400, "validation", "Cần lý do 5–500 ký tự, officerId và expectedAssignmentVersion hợp lệ.");

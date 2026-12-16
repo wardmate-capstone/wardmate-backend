@@ -4,7 +4,7 @@ using WardMate.Services.ApplicationWorkflow.Domain;
 
 namespace WardMate.Services.ApplicationWorkflow.Application;
 
-public sealed class ReviewHandlers(IApplicationReviewStore store, TimeProvider clock) :
+public sealed class ReviewHandlers(IApplicationReviewStore store, TimeProvider clock, IOfficerShiftGuard shiftGuard) :
     IRequestHandler<AssignOfficerCommand, WorkflowResult<ReviewResultDto>>,
     IRequestHandler<AddApplicationCommentCommand, WorkflowResult<ReviewResultDto>>,
     IRequestHandler<AddApplicationCommentsCommand, WorkflowResult<ReviewResultDto>>,
@@ -31,7 +31,16 @@ public sealed class ReviewHandlers(IApplicationReviewStore store, TimeProvider c
         a.History.Add(new() { ApplicationId = a.Id, FromStatus = a.Status, ToStatus = state, ChangedBy = actor, Reason = reason, CreatedAt = now });
         a.Status = state; a.UpdatedAt = now;
     }
-    public Task<WorkflowResult<ReviewResultDto>> Handle(AssignOfficerCommand r, CancellationToken ct) => store.Mutate(r.Id, a =>
+    public async Task<WorkflowResult<ReviewResultDto>> Handle(AssignOfficerCommand r, CancellationToken ct)
+    {
+        // WF-CLAIM-SHIFT-01: chỉ chặn bước nhận hồ sơ mới; các thao tác trên hồ sơ đã nhận không kiểm tra ca.
+        if (r.Actor.CanMutate && !string.IsNullOrEmpty(r.Actor.WardCode) &&
+            (await shiftGuard.ClaimBlockers(r.Actor.Id, r.Actor.WardCode, ct)).Length > 0)
+            return Fail(409, OfficerShiftMessages.SelfCode, OfficerShiftMessages.Self);
+        return await Claim(r, ct);
+    }
+
+    private Task<WorkflowResult<ReviewResultDto>> Claim(AssignOfficerCommand r, CancellationToken ct) => store.Mutate(r.Id, a =>
     {
         if (!r.Actor.CanMutate || string.IsNullOrEmpty(r.Actor.WardCode) || a.WardCode != r.Actor.WardCode || a.UserId == r.Actor.Id) return Fail(403, "forbidden", "Bạn không được thẩm định hồ sơ này.");
         if (a.Status != ApplicationStates.Submitted || (a.AssignedOfficerId is not null && a.AssignedOfficerId != r.Actor.Id))
