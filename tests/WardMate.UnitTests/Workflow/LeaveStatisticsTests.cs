@@ -33,6 +33,73 @@ public sealed class LeaveStatisticsTests
     private static DateTime VnUtc(int year, int month, int day, int hour, int minute = 0) =>
         new DateTimeOffset(year, month, day, hour, minute, 0, TimeSpan.FromHours(7)).UtcDateTime;
 
+    private static void AddShift(WorkflowDbContext db, Guid officerId, int year, int month, int day, int startHour = 8, int endHour = 17) =>
+        db.Shifts.Add(new OfficerShift
+        {
+            OfficerId = officerId, WardCode = "W01",
+            StartsAtUtc = VnUtc(year, month, day, startHour), EndsAtUtc = VnUtc(year, month, day, endHour)
+        });
+
+    private static LeaveStatisticsCalculator.ShiftSlice Slice(Guid officerId, int year, int month, int day, int startHour, int endHour) =>
+        new(officerId, VnUtc(year, month, day, startHour), VnUtc(year, month, day, endHour));
+
+    [Fact]
+    public void Days_without_shift_inside_leave_range_count_zero()
+    {
+        // FE 17/12: nghỉ T5 17/12 → T2 21/12/2026, chỉ có ca T5 và T2 → 2 ngày, không phải 5.
+        var leave = new LeaveStatisticsCalculator.LeaveSlice(OfficerAId, VnUtc(2026, 12, 17, 0), VnUtc(2026, 12, 22, 0));
+        var shifts = new[] { Slice(OfficerAId, 2026, 12, 17, 8, 17), Slice(OfficerAId, 2026, 12, 21, 8, 17) };
+        var start = VnUtc(2026, 12, 1, 0);
+        var end = VnUtc(2027, 1, 1, 0);
+
+        Assert.Equal(2, LeaveStatisticsCalculator.ComputeLeaveDays(start, end, [leave], shifts));
+        Assert.Equal(0, LeaveStatisticsCalculator.ComputeLeaveDays(start, end, [leave], []));
+    }
+
+    [Fact]
+    public void Single_and_double_shift_day_weights_unchanged()
+    {
+        var day = new DateOnly(2026, 12, 17);
+        var one = new[] { Slice(OfficerAId, 2026, 12, 17, 8, 17) };
+        var two = new[] { Slice(OfficerAId, 2026, 12, 17, 7, 12), Slice(OfficerAId, 2026, 12, 17, 13, 17) };
+        var morning = new[] { (VnUtc(2026, 12, 17, 7), VnUtc(2026, 12, 17, 12)) };
+        var fullDay = new[] { (VnUtc(2026, 12, 17, 0), VnUtc(2026, 12, 18, 0)) };
+
+        Assert.Equal(1, LeaveStatisticsCalculator.CalculateDayLeaveWeight(day, one, fullDay));
+        Assert.Equal(0.5, LeaveStatisticsCalculator.CalculateDayLeaveWeight(day, two, morning));
+        Assert.Equal(1, LeaveStatisticsCalculator.CalculateDayLeaveWeight(day, two, fullDay));
+    }
+
+    [Fact]
+    public async Task Approved_leave_still_counts_shifts_cancelled_by_that_leave()
+    {
+        using var db = CreateDb();
+        var leave = new OfficerLeave
+        {
+            OfficerId = OfficerAId, WardCode = "W01", Status = "APPROVED",
+            StartsAtUtc = VnUtc(2026, 12, 17, 0), EndsAtUtc = VnUtc(2026, 12, 22, 0), Reason = "Nghỉ qua lễ"
+        };
+        db.Leaves.Add(leave);
+        foreach (var d in new[] { 17, 21 })
+            db.Shifts.Add(new OfficerShift
+            {
+                OfficerId = OfficerAId, WardCode = "W01",
+                StartsAtUtc = VnUtc(2026, 12, d, 8), EndsAtUtc = VnUtc(2026, 12, d, 17),
+                CancelledAtUtc = VnUtc(2026, 12, 10, 9), CancelledByLeaveId = leave.Id
+            });
+        await db.SaveChangesAsync();
+
+        var service = new StaffingService(
+            db,
+            new FakeDirectory(WardOfficer(OfficerAId, "Nguyễn Văn A")),
+            new MutableTime(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.FromHours(7))),
+            new ConfigurationBuilder().Build());
+
+        var res = await service.LeaveStatistics(Manager, 2026, 12, null, "tok", default);
+        Assert.Null(res.Error);
+        Assert.Equal(2, res.Value!.Totals.ApprovedDays);
+    }
+
     [Fact]
     public async Task Yearly_statistics_clips_cross_month_and_cross_year_boundaries_in_vietnam_time()
     {
@@ -76,6 +143,10 @@ public sealed class LeaveStatisticsTests
             EndsAtUtc = VnUtc(2026, 4, 2, 17, 0),
             Reason = "Từ chối"
         });
+        AddShift(db, OfficerAId, 2026, 1, 31);
+        AddShift(db, OfficerAId, 2026, 2, 1);
+        AddShift(db, OfficerAId, 2026, 3, 15, 7, 12);
+        AddShift(db, OfficerAId, 2026, 3, 15, 13, 17);
         await db.SaveChangesAsync();
 
         var service = new StaffingService(
@@ -130,6 +201,7 @@ public sealed class LeaveStatisticsTests
             EndsAtUtc = VnUtc(2026, 12, 6, 17, 0),
             Reason = "Nghỉ đồng nghiệp"
         });
+        AddShift(db, OfficerAId, 2026, 12, 5);
         await db.SaveChangesAsync();
 
         var service = new StaffingService(

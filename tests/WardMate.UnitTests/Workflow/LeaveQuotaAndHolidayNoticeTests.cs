@@ -93,6 +93,23 @@ public sealed class LeaveQuotaAndHolidayNoticeTests
     }
 
     [Fact]
+    public async Task Leave_across_days_without_shift_only_counts_shift_days_against_quota()
+    {
+        using var db = CreateWorkflowDb();
+        var clock = new MutableTime(Vn(2026, 12, 10, 8, 0));
+        var quotas = new LeaveQuotaService(db, new FakeDirectory(Eligible(OfficerId)), clock);
+        Assert.Null((await quotas.SetGlobal(ItAdmin, new(2026, 3.0, 3.0), default)).Error);
+        // Chỉ có ca T5 17/12 và T2 21/12; T6 (lễ), T7, CN không có ca.
+        foreach (var d in new[] { 17, 21 })
+            db.Shifts.Add(new OfficerShift { OfficerId = OfficerId, WardCode = "W01", Version = 1, StartsAtUtc = Vn(2026, 12, d, 8, 0).UtcDateTime, EndsAtUtc = Vn(2026, 12, d, 17, 0).UtcDateTime });
+        await db.SaveChangesAsync();
+
+        var violation = await LeaveQuotaService.ValidateAgainstQuotaAsync(
+            db, "W01", OfficerId, Vn(2026, 12, 17, 0, 0).UtcDateTime, Vn(2026, 12, 22, 0, 0).UtcDateTime, includePending: true);
+        Assert.Null(violation);
+    }
+
+    [Fact]
     public async Task Quota_hierarchy_and_half_day_leave_calculation_enforced_from_submit_and_reflected_in_statistics()
     {
         using var db = CreateWorkflowDb();
