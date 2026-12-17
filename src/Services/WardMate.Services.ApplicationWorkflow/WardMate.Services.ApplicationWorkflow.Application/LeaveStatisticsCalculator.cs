@@ -22,6 +22,10 @@ public static class LeaveStatisticsCalculator
             .OrderBy(s => s.StartsAtUtc)
             .ToArray();
 
+        // WF-WS-11: ngày không có ca (lễ, cuối tuần, ngày chưa xếp ca) nằm trong khoảng nghỉ không tính vào số ngày nghỉ.
+        // Ca đã bị hủy bởi đơn nghỉ đã duyệt vẫn được nơi gọi đưa vào danh sách, nên đơn đã duyệt không thành 0 ngày.
+        if (shifts.Length == 0) return 0d;
+
         if (shifts.Length >= 2)
         {
             var covered = shifts.Count(s =>
