@@ -6798,3 +6798,14 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **FE:** không phải sửa code; báo FE đã deploy để nghiệm thu 5 trường hợp: (1) nghỉ T5→T2 chỉ có ca T5, T2 → 2 ngày; (2) như trên với hạn mức còn 3 ngày → gửi được, không `quota_exceeded`; (3) duyệt đơn (1) → thống kê/hạn mức vẫn 2 ngày; (4) nghỉ cả ngày có 1 ca → 1 ngày; (5) ngày 2 ca: nghỉ 1 ca/cả 2 ca → 0,5/1 ngày. Đơn cũ có ngày không ca sẽ tự giảm số ngày (đúng WF-WS-11). Sau test hủy đơn nghỉ tạo thử.
 - **Chưa kiểm:** nghiệm thu bằng tài khoản thật.
 - **Còn mở:** thư mục tạm `E:\wm-1216b`, `E:\wm-1216c`, `E:\wm-1216d`, `E:\wm-1217` chưa xóa.
+
+## TEST-MODE-1218 — Bật tạm chế độ test bỏ kiểm ca trên Workflow Azure — 2026-12-18 (UTC+07)
+
+- **Yêu cầu:** FE (17/12) cần test/demo ngoài giờ nhận hồ sơ, phân công, chuyển cán bộ, chọn cán bộ tư vấn; ngoài giờ không cán bộ nào trong ca. Chủ dự án duyệt bật cờ có sẵn `Staffing__SkipShiftCheck` (STAFFING-TEST-01, WF-WS-07). Không đổi code, image, migration, secret.
+- **Trước:** `Staffing__SkipShiftCheck=false`; image `wardmate-application-workflow@sha256:d280a0bb92656ead7aa539e14b39b12e134e6337154a5d8c7335756a02d8884b` (`leavedays-20261217-01`); revision `wardmate-application-workflow--latest`, chế độ Single.
+- **Thao tác (Cloud Shell, 18/12/2026 01:15 UTC+07):** `az containerapp update --set-env-vars Staffing__SkipShiftCheck=true` → `Succeeded`.
+- **Sau:** `Staffing__SkipShiftCheck=true`; image không đổi; replica mới tạo 2026-12-17T18:15:43Z (01:15:43 UTC+07) `Running`; revision `Healthy`/`Running`; `/health/ready` 200; Gateway `/health` 200; `GET /api/v1/manager/applications/{id}/assignment-candidates` không token → 401.
+- **Chưa xác nhận:** dòng log "Staffing shift check is DISABLED (test mode)" — `az containerapp logs show --type console` không trả nội dung log nên không kiểm được.
+- **Hiệu lực khi bật:** chỉ bỏ điều kiện NO_ACTIVE_SHIFT; cán bộ đang nghỉ phép đã duyệt vẫn bị chặn; phường/vai trò/lĩnh vực giữ nguyên; `assignment-candidates` và consultations trả header `X-Staffing-Shift-Check: skipped`.
+- **FE nghiệm thu (ngoài giờ):** (1) cán bộ không ca "Nhận xử lý" → 200, UNDER_REVIEW; (2) `assignment-candidates` có header skipped, không còn NO_ACTIVE_SHIFT; (3) phân công cho cán bộ ngoài ca đúng phường/lĩnh vực → 200; (4) cán bộ đang nghỉ phép đã duyệt "Nhận xử lý" → vẫn 409 `application.no_active_shift`; (5) sau khi tắt lại: cán bộ không ca → 409.
+- **ĐANG BẬT — phải tắt khi FE test/demo xong:** `az containerapp update -g rg-wardmate -n wardmate-application-workflow --set-env-vars Staffing__SkipShiftCheck=false`. Mọi lần deploy Workflow trong thời gian này phải giữ biến = `true`.
