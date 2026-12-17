@@ -6773,3 +6773,15 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **FE handoff:** `docs/fe-handoff-2026-12-16-stranded-assignments.md` (cảnh báo + bảng hồ sơ kẹt dịch mã `reasons`, nút "Gỡ về hàng chờ" chọn nhiều + lý do, dịch mã `skipped`, `USE_TRANSFER` dùng API chuyển cán bộ, bảng nghiệm thu 6 bước).
 - **Chưa kiểm:** nghiệm thu bằng tài khoản Manager thật; sau test mở khóa cán bộ test.
 - **Còn mở:** thư mục tạm `E:\wm-1216b`, `E:\wm-1216c`, `E:\wm-1216d` chưa xóa.
+
+## LEAVE-DAYS-1217 — Ngày không có ca trong khoảng nghỉ tính 0 ngày — 2026-12-17 (UTC+07)
+
+- **Yêu cầu:** FE (Web) báo 17/12 khi đọc source `main` @ `98bc442`: đơn nghỉ T5→T2 qua lễ/cuối tuần, chỉ có ca T5 và T2, bị tính 5 ngày thay vì 2 như WF-WS-11 (sửa 16/12) quy định. Có thể trả `quota_exceeded` sai và làm sai số dư/thống kê.
+- **Nguyên nhân:** `LeaveStatisticsCalculator.CalculateDayLeaveWeight` chỉ xét ngày có ≥2 ca; ngày 1 ca và ngày 0 ca đều trả 1. Trước 16/12 mọi ngày trong khoảng nghỉ phải có ca nên không gặp.
+- **Đã làm:** ngày không có ca (sau khi lọc ca giao với ngày) trả 0; giữ nguyên ngày 1 ca = 1, ngày ≥2 ca = 0,5/1. Ca bị hủy bởi đơn nghỉ đã duyệt vẫn được nơi gọi (`LeaveQuotaService.LoadYearDataAsync`, `StaffingService.LeaveStatistics`) đưa vào, nên đơn đã duyệt không thành 0 ngày.
+- **Ảnh hưởng:** kiểm hạn mức khi gửi/duyệt (`ValidateAgainstQuotaAsync`), số dư `/api/v1/staffing/leave-quotas/...`, `approvedDays` của `GET /api/v1/staffing/leaves/statistics`. Không đổi request/response, không migration. Số ngày tính lúc đọc nên đơn cũ có ngày không ca sẽ tự giảm (đúng theo WF-WS-11).
+- **File sửa:** `src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.Application/LeaveStatisticsCalculator.cs`; `tests/WardMate.UnitTests/Workflow/LeaveStatisticsTests.cs` (thêm ca cho dữ liệu cũ; 3 test mới: T5→T2 = 2 ngày, trọng số 1 ca/2 ca không đổi, đơn đã duyệt có ca tự hủy vẫn 2 ngày); `tests/WardMate.UnitTests/Workflow/LeaveQuotaAndHolidayNoticeTests.cs` (1 test mới: hạn mức 3 ngày, đơn T5→T2 không bị chặn); `docs/system-constraints.md` (WF-WS-11 + lịch sử), `docs/api-guide.md`, `docs/CLAUDE_HANDOFF.md`.
+- **Kiểm tra local:** build Release `-warnaserror -m:1` 0 cảnh báo/0 lỗi; `dotnet test` 442/442 (InMemory, chưa gọi API thật).
+- **Deploy:** chỉ Workflow, không migration/cấu hình. Chưa commit/deploy.
+- **FE:** không phải sửa (web đã ước tính ngày không ca = 0); báo FE khi deploy để nghiệm thu 5 trường hợp trong yêu cầu.
+- **Commit gợi ý:** `fix(workflow): count leave days without shifts as zero`, `test(workflow): cover leave days across no-shift days`, `docs: …` từng file.
