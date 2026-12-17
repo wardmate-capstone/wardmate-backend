@@ -6785,3 +6785,16 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Deploy:** chỉ Workflow, không migration/cấu hình. Chưa commit/deploy.
 - **FE:** không phải sửa (web đã ước tính ngày không ca = 0); báo FE khi deploy để nghiệm thu 5 trường hợp trong yêu cầu.
 - **Commit gợi ý:** `fix(workflow): count leave days without shifts as zero`, `test(workflow): cover leave days across no-shift days`, `docs: …` từng file.
+
+## DEPLOY-1217 — Deploy LEAVE-DAYS-1217 (Workflow) — 2026-12-17 (UTC+07)
+
+- **Git:** 6 commit trên `kha` (`727328a`..`58d30f4`), build Release `-warnaserror -m:1` 0/0, `dotnet test` 442/442. Push `kha` `98bc442..58d30f4` (không force). `main`/`deploy` vẫn ở `98bc442`.
+- **Image (local, clone sạch `kha` @ `58d30f4` tại `E:\wm-1217`):** `wardmate-application-workflow:leavedays-20261217-01`, digest `sha256:d280a0bb92656ead7aa539e14b39b12e134e6337154a5d8c7335756a02d8884b`.
+- **Trên Azure Cloud Shell:**
+  - Image cũ để rollback: `wardmate-application-workflow@sha256:3cbe55c253279fb39267e383690c143cdfa30bf52313a04c0c901a85b861a20e` (`assigngaps-20261216-01`).
+  - `az containerapp update` → `Succeeded`; revision `Healthy`/`Running`; `/health/ready` 200; Gateway `/health` 200.
+  - Không token: `GET /api/v1/staffing/leaves/statistics` → 401.
+- **Không đổi:** API, migration, cấu hình, secret.
+- **FE:** không phải sửa code; báo FE đã deploy để nghiệm thu 5 trường hợp: (1) nghỉ T5→T2 chỉ có ca T5, T2 → 2 ngày; (2) như trên với hạn mức còn 3 ngày → gửi được, không `quota_exceeded`; (3) duyệt đơn (1) → thống kê/hạn mức vẫn 2 ngày; (4) nghỉ cả ngày có 1 ca → 1 ngày; (5) ngày 2 ca: nghỉ 1 ca/cả 2 ca → 0,5/1 ngày. Đơn cũ có ngày không ca sẽ tự giảm số ngày (đúng WF-WS-11). Sau test hủy đơn nghỉ tạo thử.
+- **Chưa kiểm:** nghiệm thu bằng tài khoản thật.
+- **Còn mở:** thư mục tạm `E:\wm-1216b`, `E:\wm-1216c`, `E:\wm-1216d`, `E:\wm-1217` chưa xóa.
