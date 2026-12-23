@@ -6872,3 +6872,13 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - Kiểm tra: health 8/8 200; 40 lượt đọc (2 đợt 20 song song) đều 200, chậm nhất 1,7 giây; log 4 dịch vụ không có lỗi kết nối. Không chạy build/test vì không đổi code.
 - Chưa làm: gọi `/api/v1/system/audit-events` bằng tài khoản IT_ADMIN; bật cho IAM, ProcedureCatalog, DocumentForm, AIOCR, Notifications (thiếu migration `TransactionalAuditSource*`) và Analytics (migration đã ghi nhưng không có trigger). Bảng `analytics.audit_logs` cũng đang thiếu 2 trigger append-only so với migration.
 - Tắt khi cần: đặt `Audit__RelayEnabled=false` cho `wardmate-application-workflow`; sự kiện vẫn được giữ trong outbox.
+
+### WARD-LIFECYCLE-1223 — Sửa tên, ngừng hoạt động phường 2 bước, Manager đóng hồ sơ — 2026-12-23 22:24 (UTC+07)
+
+- Theo đề nghị của FE; chủ dự án duyệt "Đồng ý, làm trọn gói", gồm ngoại lệ cho MANAGER đóng hồ sơ tiền kiểm của phường (WF-MANAGER-CANCEL-01).
+- **IAM:** thêm `wards.status`, `status_changed_at_utc`; API `PUT /api/v1/accounts/wards/{id}`, `POST …/stop-accepting|deactivate|reactivate`, `GET …/deactivation-check`; `GET /api/v1/wards` mặc định chỉ trả ACTIVE (`?includeInactive=true`); `GET /api/v1/accounts/wards?status=`; chặn gán/tạo tài khoản vào phường INACTIVE. File mới: `WardAdministration.cs` (Application, Infrastructure), `WardApplicationCounter.cs`, `WardAdministrationController.cs`, 2 migration.
+- **Workflow:** chặn tạo/nộp lần đầu khi phường không ACTIVE; `GET /internal/wards/{wardCode}/application-counts`; `POST /api/v1/manager/applications/{id}/cancel` (`ManagerCancelRequests.cs`); `ApplicationDto` thêm `cancelledBy`, `cancelReason`.
+- **EventBus/Analytics:** `WorkflowEvent.WardCloseReason`; công dân nhận "Hồ sơ đã bị phường đóng" kèm lý do.
+- **Kiểm tra:** build Release 0 cảnh báo/0 lỗi; test 484/484 (thêm 42; InMemory, HTTP giả). Hai migration IAM chạy và chạy lại được trên PostgreSQL 16 tạm (local): phường cũ thành ACTIVE, quyền mới chỉ gán MANAGER. Chưa gọi API thật; phân quyền HTTP và lỗi gửi kèm `code` chưa có test.
+- **Chưa làm:** commit, push, deploy. Thứ tự deploy: chạy `docs/sql/iam-ward-lifecycle.sql` trên DB IAM → Analytics → Workflow → IAM (đặt `Workflow__BaseUrl`, `Analytics__ServiceKey`). **Không để IAM tự migrate trên DB thật:** DB đó còn thiếu `20261102100000_TransactionalAuditSourceIamDbContext` (AUDIT-RELAY-1223), AutoMigrate hoặc `dotnet ef database update` sẽ áp dụng kèm. Quyền mới có hiệu lực ở Workflow sau khi cache access-context hết hạn (mặc định 30 giây).
+- **FE:** xem mục WARD-LIFECYCLE-1223 cuối `docs/api-guide.md`; nghiệm thu bằng phường `TEST_C`.
