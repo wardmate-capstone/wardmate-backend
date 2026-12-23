@@ -6882,3 +6882,9 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Kiểm tra:** build Release 0 cảnh báo/0 lỗi; test 484/484 (thêm 42; InMemory, HTTP giả). Hai migration IAM chạy và chạy lại được trên PostgreSQL 16 tạm (local): phường cũ thành ACTIVE, quyền mới chỉ gán MANAGER. Chưa gọi API thật; phân quyền HTTP và lỗi gửi kèm `code` chưa có test.
 - **Chưa làm:** commit, push, deploy. Thứ tự deploy: chạy `docs/sql/iam-ward-lifecycle.sql` trên DB IAM → Analytics → Workflow → IAM (đặt `Workflow__BaseUrl`, `Analytics__ServiceKey`). **Không để IAM tự migrate trên DB thật:** DB đó còn thiếu `20261102100000_TransactionalAuditSourceIamDbContext` (AUDIT-RELAY-1223), AutoMigrate hoặc `dotnet ef database update` sẽ áp dụng kèm. Quyền mới có hiệu lực ở Workflow sau khi cache access-context hết hạn (mặc định 30 giây).
 - **FE:** xem mục WARD-LIFECYCLE-1223 cuối `docs/api-guide.md`; nghiệm thu bằng phường `TEST_C`.
+
+### WARD-LIFECYCLE-1223 (tiếp) — Push kha và bàn giao FE — 2026-12-23 22:37 (UTC+07)
+
+- Build Release 0 lỗi/0 cảnh báo, test 484/484 trước khi commit. Đã push 26 commit lên `kha` (`1aad156`); `main`/`deploy` chưa đổi.
+- Thêm `docs/fe-handoff-2026-12-23-ward-lifecycle.md`.
+- Chưa làm, chờ chủ dự án duyệt: chạy `docs/sql/iam-ward-lifecycle.sql`, thêm `Workflow__BaseUrl` cho IAM, deploy Analytics → Workflow → IAM.
