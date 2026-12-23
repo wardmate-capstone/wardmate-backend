@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-# WardMate - dung lai ha tang tren subscription Azure moi tu ban xuat cau hinh 20/11/2026.
+# WardMate - dung lai ha tang tren subscription Azure moi tu ban xuat cau hinh 23/12/2026 (kem secrets/).
 # Chay theo tung buoc: bash wm-rebuild.sh <infra|build|apps|verify|budget>
-# Khong in gia tri secret. State (ten tai nguyen, JWT moi) luu o ~/wm-state.env (chmod 600).
+# Khong in gia tri secret. Secret lay tu $EXP/secrets nen JWT/RabbitMQ giu nguyen; rieng blob-connection lay tu storage moi.
+# Ha tang, image (tag migrated-20261223) va blob da chuyen san o giai doan 1; giai doan 2 chi con: apps, verify, budget.
+# Buoc apps doi OLD_STOPPED=yes: phai dung app ben Azure cu truoc, Supabase chi cho 15 ket noi moi project.
 # Buoc budget doc email nhan canh bao tu bien moi truong BUDGET_EMAILS (cach nhau dau phay) do nguoi dung tu dat.
 set -uo pipefail
 
-SUB=e3691990-ce97-42fd-ad8b-846dcf7dc4ef
+SUB=ace91546-920b-4d48-bf35-8ee8fac73a10
 LOC=${LOC:-japaneast}
 RG=rg-wardmate
 ENVN=cae-wardmate
-OLD=blackmeadow-a2f12767.japaneast.azurecontainerapps.io
-EXP=$HOME/wardmate-export-20261120
+OLD=bravetree-f6485744.japaneast.azurecontainerapps.io
+EXP=${EXP:-$HOME/wardmate-export-20261223}
 SRC=$HOME/wm-src/wardmate-backend-kha
 STATE=$HOME/wm-state.env
-TAG=rebuild-$(TZ=Asia/Ho_Chi_Minh date +%Y%m%d)
+TAG=${TAG:-migrated-20261223}
 APPS_ORDER="wardmate-gotenberg wardmate-iam wardmate-procedure-catalog wardmate-documentform wardmate-aiocr wardmate-application-workflow wardmate-analytics-system wardmate-gateway"
 
 touch "$STATE"; chmod 600 "$STATE"; source "$STATE"
@@ -21,7 +23,8 @@ save(){ grep -v "^$1=" "$STATE" > "$STATE.tmp"; printf '%s=%q\n' "$1" "$2" >> "$
 log(){ echo "### $*"; }
 
 az account set --subscription "$SUB" || { echo "Khong chon duoc subscription $SUB"; exit 1; }
-if [ -z "${SUFFIX:-}" ]; then SUFFIX=$(tr -dc 'a-z0-9' </dev/urandom | head -c 4); save SUFFIX "$SUFFIX"; fi
+SUFFIX=${SUFFIX:-ng26}
+NEW=${NEW:-$(az containerapp env show -n $ENVN -g $RG --query properties.defaultDomain -o tsv 2>/dev/null)}
 ACR=acrwardmate$SUFFIX
 ST=stwardmate$SUFFIX
 
@@ -32,7 +35,7 @@ DF[wardmate-procedure-catalog]=src/Services/WardMate.Services.ProcedureCatalog/W
 DF[wardmate-documentform]=src/Services/WardMate.Services.DocumentForm/WardMate.Services.DocumentForm.API/Dockerfile; REPO[wardmate-documentform]=wardmate-documentform
 DF[wardmate-aiocr]=src/Services/WardMate.Services.AIOCR/WardMate.Services.AIOCR.API/Dockerfile; REPO[wardmate-aiocr]=wardmate-aiocr
 DF[wardmate-application-workflow]=src/Services/WardMate.Services.ApplicationWorkflow/WardMate.Services.ApplicationWorkflow.API/Dockerfile; REPO[wardmate-application-workflow]=wardmate-application-workflow
-DF[wardmate-analytics-system]=src/Services/WardMate.Services.AnalyticsSystem/WardMate.Services.AnalyticsSystem.API/Dockerfile; REPO[wardmate-analytics-system]=wardmate-analyticssystem
+DF[wardmate-analytics-system]=src/Services/WardMate.Services.AnalyticsSystem/WardMate.Services.AnalyticsSystem.API/Dockerfile; REPO[wardmate-analytics-system]=wardmate-analytics-system
 
 infra(){
   log "Dang ky provider"
@@ -61,21 +64,17 @@ build(){
 }
 
 envlist(){ # KEY=VALUE noi bo, khong in ra man hinh
-  jq -r --arg old "$OLD" --arg new "$NEW" '.properties.template.containers[0].env[]? | select(.secretRef==null and .value!=null) | "\(.name)=\(.value|gsub($old;$new))"' "$EXP/apps/$1.json" \
-    | grep -v -E '^(AzureBlob__ConnectionString|Jwt__Key|RabbitMq__Password|Email__Password|ConnectionStrings__DocumentDb)='
+  jq -r --arg old "$OLD" --arg new "$NEW" '.properties.template.containers[0].env[]? | select(.secretRef==null and .value!=null) | "\(.name)=\(.value|gsub($old;$new))"' "$EXP/apps/$1.json"
 }
-inline(){ jq -r --arg n "$2" '.properties.template.containers[0].env[]? | select(.name==$n) | .value // empty' "$EXP/apps/$1.json"; }
+secval(){ jq -r --arg n "$2" '.[]? | select(.name==$n) | .value // empty' "$EXP/secrets/$1.json"; }
 
 apps(){
   [ -n "${NEW:-}" ] || { echo "Chua co domain moi"; return 1; }
-  if [ -z "${JWT:-}" ]; then JWT=$(openssl rand -base64 48 | tr -d '\n'); save JWT "$JWT"; echo "Da tao JWT key moi"; fi
-  if [ -z "${RMQ:-}" ]; then read -r -s -p "Dan mat khau RabbitMQ (CloudAMQP) roi Enter: " RMQ; echo; save RMQ "$RMQ"; fi
-  local BLOB EMAILPW DOCDB ACRU ACRP
+  [ "${OLD_STOPPED:-}" = yes ] || { echo "Dung app ben Azure cu truoc, roi chay: OLD_STOPPED=yes bash wm-rebuild.sh apps"; return 1; }
+  local BLOB ACRU ACRP
   BLOB=$(az storage account show-connection-string -n $ST -g $RG --query connectionString -o tsv)
-  EMAILPW=$(inline wardmate-iam Email__Password)
-  DOCDB=$(inline wardmate-application-workflow ConnectionStrings__WorkflowDatabase)
   ACRU=$(az acr credential show -n $ACR --query username -o tsv); ACRP=$(az acr credential show -n $ACR --query 'passwords[0].value' -o tsv)
-  echo "kiem tra do dai: mailpw=${#EMAILPW} docdb=${#DOCDB} blob=${#BLOB} jwt=${#JWT} rmq=${#RMQ}"
+  [ -n "$BLOB" ] && [ -n "$ACRP" ] || { echo "Khong doc duoc khoa storage/ACR moi"; return 1; }
   for a in $APPS_ORDER; do
     if [ -n "${ONLY:-}" ] && [ "$ONLY" != "$a" ]; then continue; fi
     local f="$EXP/apps/$a.json" port cpu=0.25 mem=0.5Gi min=0 max=2 img
@@ -84,19 +83,10 @@ apps(){
     mapfile -t envs < <(envlist $a)
     for r in $(jq -r '.properties.template.containers[0].env[]? | select(.secretRef!=null) | "\(.name):\(.secretRef)"' "$f"); do
       local n=${r%%:*} s=${r#*:}
-      case "$s" in
-        jwt-key|iam-jwt-key) secs+=("jwt-key=$JWT"); envs+=("$n=secretref:jwt-key");;
-        rabbitmq-password) secs+=("rabbitmq-password=$RMQ"); envs+=("$n=secretref:rabbitmq-password");;
-        email-password) secs+=("email-password=$EMAILPW"); envs+=("$n=secretref:email-password");;
-        azure-blob-connection*|blob-connection-string) secs+=("blob-connection=$BLOB"); envs+=("$n=secretref:blob-connection");;
-        document-db-connection) secs+=("document-db-connection=$DOCDB"); envs+=("$n=secretref:document-db-connection");;
-        *) echo "!! $a: secret $s chua co cach map";;
-      esac
+      local v; if [ "$s" = blob-connection ]; then v=$BLOB; else v=$(secval $a $s); fi
+      [ -n "$v" ] || { echo "!! $a: thieu gia tri secret $s, dung lai"; return 1; }
+      secs+=("$s=$v"); envs+=("$n=secretref:$s")
     done
-    if [ "$a" = wardmate-documentform ]; then
-      secs+=("blob-connection=$BLOB"); envs+=("AzureBlob__ConnectionString=secretref:blob-connection")
-      envs+=("QrCode__VerificationBaseUrl=https://wardmate-gateway.$NEW/api/v1/public/applications/")
-    fi
     if [ "$a" = wardmate-gotenberg ]; then img=docker.io/gotenberg/gotenberg:8; cpu=0.5; mem=1Gi
     else img=$ACR.azurecr.io/${REPO[$a]}:$TAG; reg=(--registry-server $ACR.azurecr.io --registry-username "$ACRU" --registry-password "$ACRP"); fi
     [ "$a" = wardmate-analytics-system ] && min=1
