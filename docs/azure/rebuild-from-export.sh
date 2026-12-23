@@ -81,6 +81,11 @@ apps(){
     port=$(jq -r '.properties.configuration.ingress.targetPort' "$f")
     local -a envs=() secs=() reg=()
     mapfile -t envs < <(envlist $a)
+    # Ba app dung chung project Supabase (15 ket noi): gioi han pool va chi chay 1 ban (DB-POOL-01).
+    local pool=''; case $a in wardmate-iam) pool=4;; wardmate-procedure-catalog|wardmate-analytics-system) pool=3;; esac
+    if [ -n "$pool" ]; then max=1; local i; for i in "${!envs[@]}"; do
+      case "${envs[$i]}" in ConnectionStrings__*'Maximum Pool Size'*) ;; ConnectionStrings__*) envs[$i]="${envs[$i]%;};Maximum Pool Size=$pool;Connection Idle Lifetime=30";; esac
+    done; fi
     for r in $(jq -r '.properties.template.containers[0].env[]? | select(.secretRef!=null) | "\(.name):\(.secretRef)"' "$f"); do
       local n=${r%%:*} s=${r#*:}
       local v; if [ "$s" = blob-connection ]; then v=$BLOB; else v=$(secval $a $s); fi
