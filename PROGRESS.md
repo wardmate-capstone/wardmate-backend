@@ -6888,3 +6888,12 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - Build Release 0 lỗi/0 cảnh báo, test 484/484 trước khi commit. Đã push 26 commit lên `kha` (`1aad156`); `main`/`deploy` chưa đổi.
 - Thêm `docs/fe-handoff-2026-12-23-ward-lifecycle.md`.
 - Chưa làm, chờ chủ dự án duyệt: chạy `docs/sql/iam-ward-lifecycle.sql`, thêm `Workflow__BaseUrl` cho IAM, deploy Analytics → Workflow → IAM.
+
+### WARD-LIFECYCLE-1223 (tiếp) — Deploy Azure — 2026-12-23 22:39–22:47 (UTC+07)
+
+- Chủ dự án duyệt "Deploy". Build từ clone sạch `kha` (`d33aa43`). Image: `analytics-20261223-01`, `workflow-20261223-01`, `iam-20261223-01`. Image cũ để quay lại (cả 3): `migrated-20261223`.
+- Đã chạy `docs/sql/iam-ward-lifecycle.sql` trên DB IAM trước khi đổi image: 6 phường giữ nguyên mã/tên, đều ACTIVE; 35 → 37 migration; thêm quyền `workflow.manager.cancel` chỉ cho MANAGER.
+- Deploy lần lượt Analytics → Workflow → IAM qua Cloud Shell. IAM thêm `Workflow__BaseUrl` (`Analytics__ServiceKey` đã có sẵn). Giữ `Database__AutoMigrate=false`, `Staffing__SkipShiftCheck=true`, `Audit__RelayEnabled=true`.
+- Kiểm tra không cần tài khoản: health 8/8 200; `/api/v1/wards` và `?includeInactive=true` trả đủ 6 phường kèm `status`; 6 API mới và API nội bộ không có khóa/token đều 401; 20 lượt đọc song song 200 (chậm nhất 1,7 giây); log 3 dịch vụ không có lỗi. Nhật ký nghiệp vụ gửi tiếp sau khởi động lại: 1.251/5.086 lúc 22:46, 0 lỗi.
+- Chưa kiểm tra: các API mới bằng tài khoản thật, gồm việc IAM gọi Workflow đếm hồ sơ (`deactivation-check`). Nghiệm thu bằng phường `TEST_C`.
+- Bản xuất cấu hình `azure-export-20261223` chưa có `Workflow__BaseUrl` của IAM.
