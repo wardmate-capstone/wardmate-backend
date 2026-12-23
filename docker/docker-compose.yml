@@ -209,6 +209,8 @@ services:
       CategoryReconciliation__IntervalSeconds: "300"
       ConnectionStrings__Database: Host=iam-db;Port=5432;Database=wardmate_iam_db;Username=wardmate;Password=${IAM_DB_PASSWORD:-wardmate_secret}
       Notifications__ServiceKey: ${NOTIFICATIONS_SERVICE_KEY:-}
+      Workflow__BaseUrl: http://application-workflow:8080/
+      Analytics__ServiceKey: ${ANALYTICS_SERVICE_KEY:-}
       Database__AutoMigrate: "true"
       Email__Enabled: ${NOTIFICATION_EMAIL_ENABLED:-false}
       Email__Host: ${NOTIFICATION_EMAIL_HOST:-smtp.gmail.com}
