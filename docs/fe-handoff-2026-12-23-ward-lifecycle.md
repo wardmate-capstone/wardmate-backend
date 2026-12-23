@@ -1,6 +1,6 @@
 # Bàn giao FE — Ngừng hoạt động phường 2 bước và Quản lý đóng hồ sơ (WARD-LIFECYCLE-1223, 23/12/2026)
 
-> **Trạng thái:** code backend đã lên nhánh `kha`, **chưa deploy Azure**. FE làm giao diện trước được; chỉ gọi thử được API mới sau khi backend báo đã deploy.
+> **Trạng thái:** backend **đã deploy Azure lúc 22:45 ngày 23/12/2026**, FE gọi thử được ngay. Các API cần đăng nhập chưa được thử bằng tài khoản thật.
 > Gateway: `https://wardmate-gateway.blacksky-02612cf9.japaneast.azurecontainerapps.io`
 
 ## 1. Tóm tắt việc FE cần làm
@@ -14,7 +14,7 @@
 | 5 | Cao | Chi tiết hồ sơ (công dân, cán bộ, quản lý) | Hiện ai đóng hồ sơ và lý do |
 | 6 | Vừa | Admin → tạo tài khoản / gán phường | Không cho chọn phường đã ngừng hoạt động |
 
-Việc 1 deploy FE trước backend vẫn an toàn: backend hiện tại bỏ qua tham số lạ. Khi `status` chưa có trong dữ liệu trả về, coi như `ACTIVE`.
+Việc 1 và 2 cần lên FE **trước khi** Admin ngừng nhận hồ sơ ở bất kỳ phường thật nào. Hiện cả 6 phường đều `ACTIVE` nên giao diện cũ chưa bị ảnh hưởng.
 
 ## 2. Trạng thái phường
 
@@ -32,7 +32,7 @@ ACTIVE ──stop-accepting──► NOT_ACCEPTING ──deactivate──► INA
 
 Không đi thẳng từ `ACTIVE` sang `INACTIVE`. Không xóa phường, không đổi mã phường, không tự chuyển hồ sơ sang phường khác.
 
-`WardDto` nay là `{ id, code, name, status, statusChangedAtUtc }` (`statusChangedAtUtc` là UTC, có thể null).
+`WardDto` nay là `{ id, code, name, status, statusChangedAtUtc }` (`statusChangedAtUtc` là UTC; **không có trong JSON** nếu phường chưa từng đổi trạng thái, nên khai báo tùy chọn `statusChangedAtUtc?`).
 
 ## 3. Danh sách phường đã đổi hành vi
 
@@ -106,7 +106,7 @@ Quyền: IT_ADMIN. Đường dẫn gốc: `/api/v1/accounts/wards/{wardId}` (`wa
 - Dùng chữ **"Đóng hồ sơ"**, không dùng "Từ chối": đây là kết thúc tiền kiểm, không phải quyết định hành chính.
 - Thành công trả 200 `{ application, assignedOfficerId, resubmitCount, currentVersionNumber }`; `application.status` là `CANCELLED`. Tải lại danh sách và chi tiết.
 
-Sau khi deploy, Quản lý cần **đăng nhập lại** để có quyền mới; phiên cũ có thể nhận 403.
+Quản lý đăng nhập từ trước 22:45 ngày 23/12 cần **đăng nhập lại** để có quyền mới; phiên cũ có thể nhận 403.
 
 ## 7. Hiện thông tin hồ sơ đã hủy/đóng
 
@@ -159,7 +159,7 @@ Lỗi là ProblemDetails; dựa vào `code`, không dựa vào `title`.
 }
 ```
 
-## 9. Kiểm tra sau khi backend deploy
+## 9. Kiểm tra
 
 Chỉ thử trên phường thử nghiệm `TEST_C`, không thử trên phường thật.
 
