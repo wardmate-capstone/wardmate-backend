@@ -6840,3 +6840,12 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - Chép Blob trực tiếp từ kho cũ sang kho mới: 254 file / 32.271.226 byte (form-templates 181, procedure-sources 13, wardmate-backups 17, workflow-leave-documents 43, wardmate-files 0); tên, kích thước, MD5, content type không lệch.
 - `docs/azure/rebuild-from-export.sh`: trỏ sang subscription/domain/bản xuất mới, lấy secret từ `secrets/` (giữ JWT và RabbitMQ), `blob-connection` lấy từ kho mới, chặn bước `apps` nếu chưa đặt `OLD_STOPPED=yes`. Mới kiểm tra cú pháp (`bash -n`), **chưa chạy bước `apps`**.
 - **Chưa làm (giai đoạn 2, chờ chủ dự án chọn giờ):** dừng 8 app cũ, chép nốt Blob phát sinh, tạo 8 app mới, kiểm tra health, FE đổi `VITE_*_API_URL` (`docs/fe-handoff-2026-12-23-azure-move.md`), tạo budget. Bên cũ chưa bị thay đổi. Không sửa code nên không chạy build/test.
+
+### AZURE-MOVE-1223 — Giai đoạn 2: chuyển sang Azure mới — 2026-12-23 (UTC+07)
+
+- Chủ dự án duyệt "Chuyển ngay". Tạo thử gotenberg và gateway bên mới (200) → dừng 8 app cũ lúc 10:02 (chỉ `stop`, không xóa) → đối chiếu Blob, không có file phát sinh → tạo 6 app còn lại bằng `rebuild-from-export.sh apps`. Số biến môi trường/secret khớp bản xuất, JWT và RabbitMQ giữ nguyên.
+- **Kiểm tra bên mới:** 8/8 health 200 từ khoảng 10:10. Qua Gateway: `/api/v1/procedures`, `/system/app-config`, `/wards` 200; `/citizen/submissions`, `/ai/chat/sessions`, `/manager/applications`, `/users/me` không token 401; hub `/api/analytics-system/hubs/notifications/negotiate` 401; CORS chấp nhận domain web hiện tại; tải được PDF gốc thủ tục từ kho mới.
+- **Sự cố khi khởi động:** IAM, ProcedureCatalog, AnalyticsSystem 503 khoảng 5 phút rồi tự hồi phục; kết nối DB có sẵn vẫn chạy, kết nối mới bị từ chối. Nhiều khả năng do giới hạn 15 kết nối của Supabase session pooler như lần trước, nhưng log lần này không in mã lỗi. Chuỗi kết nối chưa đặt `Maximum Pool Size`.
+- Cấu hình kèm secret được chuyển lên Cloud Shell qua container riêng tư `tmp-move`; đã xóa container và file trên Cloud Shell.
+- **Chưa làm:** FE đổi địa chỉ và deploy; đăng nhập/nộp hồ sơ bằng tài khoản thật; budget trên gói mới; giới hạn pool kết nối; sửa domain cũ ghi sẵn trong `appsettings.Production.json` và `ApprovedQrService.cs` (đang được biến môi trường ghi đè); xóa tài nguyên cũ.
+- **Quay lại bên cũ (khi subscription cũ còn hoạt động):** dừng app mới trước rồi gọi `start` cho 8 app cũ.
