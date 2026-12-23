@@ -1,11 +1,21 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using WardMate.Services.ApplicationWorkflow.Application;
+using WardMate.Services.ApplicationWorkflow.Domain;
 
 namespace WardMate.Services.ApplicationWorkflow.Infrastructure;
 
 public sealed class WorkflowAnalyticsSource(WorkflowDbContext db, TimeProvider clock) : IWorkflowAnalyticsSource
 {
+    public async Task<WardApplicationCounts> WardCounts(string wardCode, CancellationToken ct)
+    {
+        var counts = await db.Applications.AsNoTracking()
+            .Where(a => a.WardCode == wardCode && (a.Status == ApplicationStates.DocumentsReady || DeadlineOutcomes.OpenStatuses.Contains(a.Status)))
+            .GroupBy(a => a.Status).Select(g => new { Status = g.Key, Count = g.Count() }).ToArrayAsync(ct);
+        return new(counts.Where(x => x.Status != ApplicationStates.DocumentsReady).Sum(x => x.Count),
+            counts.Where(x => x.Status == ApplicationStates.DocumentsReady).Sum(x => x.Count));
+    }
+
     public Task<NotificationEmailContext?> ReadEmailContext(Guid applicationId, Guid eventId, CancellationToken ct) =>
         (from h in db.StatusHistory.AsNoTracking()
          join a in db.Applications.AsNoTracking() on h.ApplicationId equals a.Id

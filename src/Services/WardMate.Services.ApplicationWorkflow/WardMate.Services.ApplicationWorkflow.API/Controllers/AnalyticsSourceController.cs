@@ -22,6 +22,19 @@ public sealed class AnalyticsSourceController(IWorkflowAnalyticsSource source, I
         var result = await source.ReadEmailContext(applicationId, eventId, ct);
         return result is null ? NotFound() : Ok(result);
     }
+    // WARD-LIFECYCLE-01: IAM hỏi trước khi ngừng hoạt động phường.
+    [HttpGet("/internal/wards/{wardCode}/application-counts")]
+    public async Task<IActionResult> WardCounts(string wardCode, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        var key = config["Analytics:ServiceKey"] ?? "";
+        var supplied = Request.Headers["X-Analytics-Key"].ToString();
+        if (Encoding.UTF8.GetByteCount(key) < 32 || !CryptographicOperations.FixedTimeEquals(
+            SHA256.HashData(Encoding.UTF8.GetBytes(key)), SHA256.HashData(Encoding.UTF8.GetBytes(supplied))))
+            return Problem(statusCode: 401, title: "Không có quyền đọc số hồ sơ của phường.");
+        if (string.IsNullOrWhiteSpace(wardCode) || wardCode.Length > 50) return Problem(statusCode: 400, title: "Mã phường không hợp lệ.");
+        return Ok(await source.WardCounts(wardCode, ct));
+    }
     [HttpGet("/internal/analytics/v1/deadlines")]
     public async Task<IActionResult> Deadlines([FromQuery] string ward, [FromQuery] DateOnly from, [FromQuery] DateOnly to, [FromQuery] Guid? procedureId, CancellationToken ct)
     {

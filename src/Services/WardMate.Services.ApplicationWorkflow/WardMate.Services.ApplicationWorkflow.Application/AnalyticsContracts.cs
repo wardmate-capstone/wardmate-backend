@@ -8,8 +8,11 @@ public sealed record OfficerDay(Guid OfficerId, Guid ProcedureId, string WardCod
     int RevisionRequestedCount, int DurationSampleCount, double TotalProcessingMinutes);
 public sealed record AnalyticsDay(int ContractVersion, DateOnly Date, DateTime GeneratedAtUtc,
     string TimeZone, ProcedureDay[] Procedures, OfficerDay[] Officers);
+/// <summary>WARD-LIFECYCLE-01: hồ sơ còn lại của phường. Open = SUBMITTED, UNDER_REVIEW, NEED_REVISION.</summary>
+public sealed record WardApplicationCounts(int OpenApplicationCount, int DocumentsReadyCount);
 public interface IWorkflowAnalyticsSource
 {
+    Task<WardApplicationCounts> WardCounts(string wardCode, CancellationToken ct);
     Task<NotificationEmailContext?> ReadEmailContext(Guid applicationId, Guid eventId, CancellationToken ct);
     Task<DeadlineFacts> ReadDeadlines(string ward, DateOnly from, DateOnly to, Guid? procedureId, CancellationToken ct);
     Task<AnalyticsDay> ReadDay(DateOnly date, CancellationToken ct);
