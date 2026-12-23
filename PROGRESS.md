@@ -6849,3 +6849,11 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - Cấu hình kèm secret được chuyển lên Cloud Shell qua container riêng tư `tmp-move`; đã xóa container và file trên Cloud Shell.
 - **Chưa làm:** FE đổi địa chỉ và deploy; đăng nhập/nộp hồ sơ bằng tài khoản thật; budget trên gói mới; giới hạn pool kết nối; sửa domain cũ ghi sẵn trong `appsettings.Production.json` và `ApprovedQrService.cs` (đang được biến môi trường ghi đè); xóa tài nguyên cũ.
 - **Quay lại bên cũ (khi subscription cũ còn hoạt động):** dừng app mới trước rồi gọi `start` cho 8 app cũ.
+
+### DB-POOL-1223 — Giới hạn kết nối database trên Azure mới — 2026-12-23 (UTC+07)
+
+- FE đã deploy bản dùng Gateway mới (10:42); bundle không còn domain cũ. Kiểm tra trang quản trị 3 lần thấy mỗi lần một mục lỗi (500 ở `/api/v1/rbac/permissions`, `/api/v1/accounts/wards`; 503 ở `/api/v1/ai/knowledge/index-status`). Log IAM xác nhận `EMAXCONNSESSION ... pool_size: 15`; riêng lỗi 503 của AI chưa xác nhận nguyên nhân.
+- Chủ dự án duyệt sửa. Đặt trên Azure (10:47–10:48, không đổi code): `Maximum Pool Size` IAM 4, ProcedureCatalog 3, AnalyticsSystem 3; `Connection Idle Lifetime=30`; `max-replicas` 1 cho cả ba. Không ghi nhận 503 sau từng lần cập nhật (chỉ thăm dò sau khi lệnh xong).
+- **Kiểm chứng:** 60 lượt đọc công khai (3 đợt x 20 song song) đều 200, chậm nhất 2,6 giây; 3 lần tải trang quản trị, 45 yêu cầu đều 200, chậm nhất 3,1 giây; log ba app không còn `EMAXCONNSESSION` và không có lỗi hết pool. Chưa đo tải lớn; chưa có số đo tốc độ trước khi sửa để so sánh.
+- Cập nhật `rebuild-from-export.sh` để giữ giới hạn khi dựng lại, thêm quy tắc DB-POOL-01.
+- **Còn:** nộp hồ sơ kèm file, trợ lý AI, gửi email bằng tài khoản thật; budget; cờ `Staffing__SkipShiftCheck` vẫn bật.
