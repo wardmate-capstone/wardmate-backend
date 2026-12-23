@@ -1,7 +1,7 @@
 namespace WardMate.Services.IAM.Application.Common;
 
 public enum ErrorKind { BadRequest, Conflict, Unauthorized, NotFound, Forbidden, ServiceUnavailable, TooManyRequests }
-public sealed record Error(string Code, string Message, ErrorKind Kind);
+public sealed record Error(string Code, string Message, ErrorKind Kind, IReadOnlyDictionary<string, object?>? Extensions = null);
 public sealed record Result<T>(T? Value, Error? Error)
 {
     public bool IsSuccess => Error is null;

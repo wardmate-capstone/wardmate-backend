@@ -16,6 +16,7 @@ public static class ResultExtensions
             Instance = context.Request.Path,
             Extensions = { ["code"] = error.Code, ["traceId"] = context.TraceIdentifier }
         };
+        foreach (var (key, value) in error.Extensions ?? new Dictionary<string, object?>()) problem.Extensions[key] = value;
         return new ObjectResult(problem) { StatusCode = status, ContentTypes = { "application/problem+json" } };
     }
 }
