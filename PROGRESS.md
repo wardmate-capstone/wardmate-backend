@@ -6857,3 +6857,10 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Kiểm chứng:** 60 lượt đọc công khai (3 đợt x 20 song song) đều 200, chậm nhất 2,6 giây; 3 lần tải trang quản trị, 45 yêu cầu đều 200, chậm nhất 3,1 giây; log ba app không còn `EMAXCONNSESSION` và không có lỗi hết pool. Chưa đo tải lớn; chưa có số đo tốc độ trước khi sửa để so sánh.
 - Cập nhật `rebuild-from-export.sh` để giữ giới hạn khi dựng lại, thêm quy tắc DB-POOL-01.
 - **Còn:** nộp hồ sơ kèm file, trợ lý AI, gửi email bằng tài khoản thật; budget; cờ `Staffing__SkipShiftCheck` vẫn bật.
+
+### AUDIT-RELAY-1223 — Thử bật nhật ký nghiệp vụ, chưa thành công — 2026-12-23 21:45–21:55 (UTC+07)
+
+- Chủ dự án yêu cầu bật `Audit:RelayEnabled`. Kiểm tra chỉ đọc trên database thật: chỉ Workflow có đủ migration (29/29) và trigger (11 bảng), outbox có 5.086 sự kiện chưa gửi từ 06/11. IAM, ProcedureCatalog, DocumentForm, AIOCR, Notifications thiếu migration `TransactionalAuditSource*` (bật sẽ không khởi động được). AnalyticsDbContext ghi 10/10 migration nhưng database không có trigger audit nào.
+- Đã bật cho Workflow (khóa ký ngẫu nhiên lưu trong secret `audit-key-workflow` của application-workflow và analytics-system). Nơi nhận trả 500: `42703 column "ReceivedAtUtc" of relation "business_audit_events" does not exist`. Bảng `analytics.business_audit_events` trên Azure (0 dòng) lệch migration `20261102024750_BusinessAuditCollector`: có `EntityId`, `ActorRole`, `IpAddress`, `IngestedAtUtc`, thiếu `ReceivedAtUtc` và 4 index, không có trigger append-only.
+- Đã đặt lại `Audit__RelayEnabled=false`; giữ khóa và `Audit__CollectorUrl` để bật lại sau. Không đổi database. Sự kiện vẫn nằm nguyên trong outbox.
+- **Cần chủ dự án duyệt:** tạo lại bảng rỗng theo đúng migration rồi bật lại Workflow. API đọc `/api/v1/system/audit-events` cũng truy vấn các cột này nên nhiều khả năng đang lỗi (chưa gọi thử bằng token).
