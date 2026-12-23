@@ -30,13 +30,15 @@ Người viết: Backend (Claude), 01/11/2026. Quy trình dưới đây là quy 
 
 | Service | Migration mới nhất | AutoMigrate mặc định | Script SQL |
 |---|---|---|---|
-| IAM | 20261101060000_WorkflowCalendarPermission | true | docs/sql/iam-*.sql |
+| IAM | 20261223152021_ManagerCancelPermission | true | docs/sql/iam-*.sql (mới nhất: `iam-ward-lifecycle.sql`) |
 | Workflow | 20261101055515_CalendarClosures | false | docs/sql/workflow-*.sql |
 | DocumentForm | 20261015170329_AddSubmissionIdToGeneratedDocuments | true | — |
 | ProcedureCatalog | 20261006145135_AlignCategoryIdentitySequence | (không có cấu hình) | — |
 | AIOCR | 20261030083635_AiRequestLogs | false | docs/sql/aiocr-*.sql (`aiocr-full-setup.sql` cho DB mới) |
 | Analytics (Notifications) | 20261024020118_NotificationDeliveryAdministration | — | docs/sql/notification-*.sql |
 | Analytics (Analytics) | 20261021031538_AnalyticsMetricsAndCitizenFeedback | — | — |
+
+**DB IAM thật (kiểm tra 23/12/2026, AUDIT-RELAY-1223) còn thiếu `20261102100000_TransactionalAuditSourceIamDbContext`.** Chạy script SQL của từng thay đổi, không dùng `dotnet ef database update`. Trước khi deploy IAM phải chắc `Database__AutoMigrate=false`: mặc định trong code là `true` và sẽ áp dụng kèm migration này.
 
 ---
 
@@ -173,6 +175,7 @@ az containerapp update -n $APP -g rg-wardmate --image "$OLD" --query "properties
   - Tùy chọn: `Email__*`
 - **IAM:**
   - Connection string
+  - `Workflow__BaseUrl`, `Analytics__ServiceKey` (cùng giá trị với Workflow): để đếm hồ sơ khi ngừng hoạt động phường (WARD-LIFECYCLE-01). Thiếu thì hai API đó trả 503, phần khác vẫn chạy
   - `Email__Enabled/Host/Port/Username/Password/From/DisplayName`
   - `Notifications__ServiceKey`
   - **Không còn `Sms__*`**: SMS đã gỡ khỏi code, xóa các biến này nếu còn.
@@ -185,6 +188,6 @@ az containerapp update -n $APP -g rg-wardmate --image "$OLD" --query "properties
 2. **Thu hồi và tạo lại mật khẩu ứng dụng Gmail** cho `Email__Password` (cùng lý do), lưu dạng secret.
 3. **Chuyển các biến đang để dạng thường sang secret:**
    - `Notifications__ServiceKey`, `Analytics__ServiceKey`, các `ConnectionStrings__*`.
-   - Đổi `Analytics__ServiceKey` cùng lúc ở Workflow và Analytics (giá trị này đã lộ trong ảnh chụp ngày 30/10).
+   - Đổi `Analytics__ServiceKey` cùng lúc ở Workflow, Analytics và IAM (giá trị này đã lộ trong ảnh chụp ngày 30/10).
 4. **Gotenberg** đang mở ingress public: chủ dự án đã chấp nhận, để sau.
 5. **Chưa xác minh trực tiếp** Gateway `gateway-20261030-02` có `UseForwardedHeaders` (AI-GUEST-01). Nếu deploy lại Gateway thì làm theo mục 3.
