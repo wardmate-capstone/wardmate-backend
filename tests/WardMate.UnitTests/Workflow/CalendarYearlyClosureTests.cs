@@ -12,7 +12,7 @@ public sealed class CalendarYearlyClosureTests
     private sealed class FakeDirectory(string? wardName = "Phường 01") : IWorkflowDirectory
     {
         public Task<WorkflowAccess?> Access(string token, CancellationToken ct) => throw new NotSupportedException();
-        public Task<bool> WardExists(string code, CancellationToken ct) => Task.FromResult(true);
+        public Task<string?> WardStatus(string code, CancellationToken ct) => Task.FromResult<string?>("ACTIVE");
         public Task<string?> WardName(string code, CancellationToken ct) => Task.FromResult(wardName);
         public Task<OfficerTarget?> Officer(Guid id, string token, CancellationToken ct) => throw new NotSupportedException();
     }

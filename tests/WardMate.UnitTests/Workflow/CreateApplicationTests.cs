@@ -174,7 +174,7 @@ public sealed class CreateApplicationTests
 
     private sealed class Directory : IWorkflowDirectory
     {
-        public Task<bool> WardExists(string code, CancellationToken ct) => Task.FromResult(true);
+        public Task<string?> WardStatus(string code, CancellationToken ct) => Task.FromResult<string?>("ACTIVE");
         public Task<WorkflowAccess?> Access(string token, CancellationToken ct) => throw new NotSupportedException();
         public Task<OfficerTarget?> Officer(Guid id, string token, CancellationToken ct) => throw new NotSupportedException();
         public Task<string?> WardName(string code, CancellationToken ct) => throw new NotSupportedException();

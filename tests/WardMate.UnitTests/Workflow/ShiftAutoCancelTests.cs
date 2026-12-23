@@ -20,7 +20,7 @@ public sealed class ShiftAutoCancelTests
     private sealed class Directory : IWorkflowDirectory, IDispatchDirectory
     {
         public Task<WorkflowAccess?> Access(string token, CancellationToken ct) => throw new NotSupportedException();
-        public Task<bool> WardExists(string code, CancellationToken ct) => Task.FromResult(true);
+        public Task<string?> WardStatus(string code, CancellationToken ct) => Task.FromResult<string?>("ACTIVE");
         public Task<string?> WardName(string code, CancellationToken ct) => Task.FromResult<string?>("Phường 1");
         public Task<OfficerTarget?> Officer(Guid id, string token, CancellationToken ct) => throw new NotSupportedException();
         public Task<DispatchOfficer[]> Officers(string token, CancellationToken ct) =>

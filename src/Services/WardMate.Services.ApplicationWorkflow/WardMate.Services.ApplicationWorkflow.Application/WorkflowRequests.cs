@@ -30,12 +30,7 @@ public sealed class WorkflowHandlers(IApplicationStore store, IProcedureCatalogC
     public async Task<WorkflowResult<ApplicationDto>> Handle(CreateApplicationCommand r, CancellationToken ct)
     {
         var ward = r.Input.WardCode!.Trim().ToUpperInvariant();
-        try
-        {
-            if (!await directory.WardExists(ward, ct)) return WorkflowResult<ApplicationDto>.Fail(400, "application.invalid_ward", "Phường/xã tiếp nhận không tồn tại.");
-        }
-        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException || e is OperationCanceledException && !ct.IsCancellationRequested)
-        { return WorkflowResult<ApplicationDto>.Fail(503, "application.iam_unavailable", "Chưa thể xác minh phường/xã với IAM."); }
+        if (await WardAcceptance.Blocker(directory, ward, ct) is { } blocked) return new(null, blocked);
         var source = await catalog.Get(r.Input.ProcedureId, ct);
         if (source.Error is not null) return new(null, source.Error);
         var procedure = source.Value!;
@@ -140,7 +135,15 @@ public sealed class WorkflowHandlers(IApplicationStore store, IProcedureCatalogC
             return Task.FromResult(WorkflowResult<ApplicationDto>.Ok(ApplicationDto.ForApplicant(application)));
         }, ct);
 
-    public Task<WorkflowResult<ApplicationDto>> Handle(SubmitApplicationCommand r, CancellationToken ct) =>
+    public async Task<WorkflowResult<ApplicationDto>> Handle(SubmitApplicationCommand r, CancellationToken ct)
+    {
+        // Hỏi IAM trước khi khóa hồ sơ. Hồ sơ không còn DRAFT hoặc thiếu phường do bước trong khóa trả lỗi như cũ.
+        if (await store.Get(r.UserId, r.Id, ct) is { Status: ApplicationStates.Draft, WardCode: { Length: > 0 } ward }
+            && await WardAcceptance.Blocker(directory, ward, ct) is { } blocked) return new(null, blocked);
+        return await Submit(r, ct);
+    }
+
+    private Task<WorkflowResult<ApplicationDto>> Submit(SubmitApplicationCommand r, CancellationToken ct) =>
         store.WithLock(r.UserId, r.Id, async application =>
         {
             if (application.Status != ApplicationStates.Draft) return NotDraft();
