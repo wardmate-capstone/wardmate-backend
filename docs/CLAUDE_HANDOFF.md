@@ -344,3 +344,6 @@ Kết quả kiểm tra Option A: `dotnet build WardMate.sln -c Release -warnaser
 
 ### Bổ sung lịch ngày nghỉ — 2026-11-01
 Workflow có 4 API `/api/v1/staffing/closures` (GET/POST, POST national, POST id/cancel). `ReviewDeadline:Holidays` vẫn hỗ trợ nhưng lịch khai báo động nằm trong bảng calendar_closures; đọc cùng policy snapshot và bảo toàn ngân sách khi resume. Cần migration Workflow + IAM permission workflow.calendar.manage trước rollout. Không bỏ 18 API staffing/dispatch/consultation. Hợp đồng, giới hạn và kết quả kiểm tra xem api-guide.md, system-constraints.md, PROGRESS.md. Chưa xác minh production.
+
+### Vòng đời phường và Manager đóng hồ sơ — 2026-12-23 (WARD-LIFECYCLE-1223)
+Đã xong ở source local, build 0/0, test 484/484; **chưa commit, chưa deploy**. Quyết định của chủ dự án 23/12/2026: MANAGER được đóng hồ sơ tiền kiểm SUBMITTED/UNDER_REVIEW/NEED_REVISION của phường mình, có lý do (WF-MANAGER-CANCEL-01); đây là ngoại lệ duy nhất của quy tắc "MANAGER chỉ giám sát". Thứ tự deploy: chạy `docs/sql/iam-ward-lifecycle.sql` trên DB IAM → Analytics → Workflow → IAM (đặt `Workflow__BaseUrl`, `Analytics__ServiceKey`). Không để IAM tự migrate trên DB thật vì còn thiếu `20261102100000_TransactionalAuditSourceIamDbContext`, sẽ bị áp dụng kèm. Chi tiết: PROGRESS, `WARD-LIFECYCLE-01` trong system-constraints, api-guide.
