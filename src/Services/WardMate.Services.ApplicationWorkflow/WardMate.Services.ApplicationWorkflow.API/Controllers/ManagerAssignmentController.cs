@@ -41,4 +41,10 @@ public sealed class ManagerAssignmentController(ISender sender, IWorkflowDirecto
     [ProducesResponseType<ReviewResultDto>(200)]
     public async Task<IActionResult> Release(Guid id, ReleaseApplicationInput input, CancellationToken ct) =>
         Respond(await sender.Send(new ReleaseApplicationCommand(Actor, id, input, AsManager: true), ct));
+
+    /// <summary>WF-MANAGER-CANCEL-01: Manager đóng hồ sơ tiền kiểm bị bỏ dở của phường, bắt buộc có lý do; công dân được báo.</summary>
+    [HttpPost("{id:guid}/cancel"), Authorize(Policy = "workflow.manager.cancel"), RequestSizeLimit(4096)]
+    [ProducesResponseType<ReviewResultDto>(200)]
+    public async Task<IActionResult> Cancel(Guid id, ManagerCancelInput input, CancellationToken ct) =>
+        Respond(await sender.Send(new ManagerCancelCommand(Actor, id, input), ct));
 }

@@ -39,6 +39,16 @@ public sealed record ApplicationDto(Guid Id, string? ApplicationCode, Guid UserI
     DateTime CreatedAt, DateTime UpdatedAt, ChecklistDto[] Checklists, HistoryDto[] History, Guid? AssignedOfficerId = null, int ResubmitCount = 0, int CurrentVersionNumber = 0, string? Notes = null, DateTime? DocumentsReadyAt = null, string? WardCode = null, string? ReceiptNumber = null, DateTime? ReceivedAt = null, DateTime? AppointmentDate = null, DateTime? FirstSubmittedAtUtc = null, DateTime? DueAtUtc = null, DateTime? DocumentsReadyAtUtc = null, string DeadlineStatus = "UNKNOWN", string? DeadlinePolicyCode = null, string? DeadlinePolicyVersion = null, string? DeadlineCalendarCode = null, string? DeadlineCalendarVersion = null, DateTime? DeadlinePausedAtUtc = null, DeadlineEvent[]? DeadlineHistory = null, int? CategoryId = null, string? CategoryName = null, string? AssignedOfficerName = null, DateTime? AssignedAt = null, long AssignmentVersion = 0, AssignmentHistoryDto[]? AssignmentHistory = null, string? ApplicantName = null, string? CaseName = null,
     string? DeadlineOutcome = null, int? LateWorkingMinutes = null)
 {
+    /// <summary>WF-MANAGER-CANCEL-01: hồ sơ CANCELLED do CITIZEN tự hủy hay MANAGER đóng; null khi chưa hủy hoặc thiếu lịch sử.</summary>
+    public string? CancelledBy { get; init; }
+    /// <summary>Lý do trong lịch sử của lần hủy/đóng.</summary>
+    public string? CancelReason { get; init; }
+    private ApplicationDto WithCancellation(ApplicationRecord a)
+    {
+        var entry = a.Status == ApplicationStates.Cancelled
+            ? a.History.Where(x => x.ToStatus == ApplicationStates.Cancelled).MaxBy(x => x.CreatedAt) : null;
+        return entry is null ? this : this with { CancelledBy = entry.ChangedBy == a.UserId ? "CITIZEN" : "MANAGER", CancelReason = entry.Reason };
+    }
     // Applicants see who handles the file but not internal assignment reasons or the officer timeline.
     public static ApplicationDto ForApplicant(ApplicationRecord a)
     {
@@ -54,7 +64,7 @@ public sealed record ApplicationDto(Guid Id, string? ApplicationCode, Guid UserI
                     ? h with { Reason = null } : h).ToArray()
         };
     }
-    public static ApplicationDto From(ApplicationRecord a) => new(a.Id, a.ApplicationCode, a.UserId, a.ProcedureId,
+    public static ApplicationDto From(ApplicationRecord a) => new ApplicationDto(a.Id, a.ApplicationCode, a.UserId, a.ProcedureId,
         a.ProcedureTitle, a.CaseCode, a.Status, JsonSerializer.Deserialize<JsonElement>(a.FormData),
         a.SubmittedAt, a.CreatedAt, a.UpdatedAt,
         a.Checklists.OrderBy(x => x.SortOrder).ThenBy(x => x.Code).Select(x => new ChecklistDto(x.Id, x.Code, x.Title, x.IsRequired,
@@ -64,7 +74,7 @@ public sealed record ApplicationDto(Guid Id, string? ApplicationCode, Guid UserI
         a.History.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).Select(x => new HistoryDto(x.Id,
             x.FromStatus, x.ToStatus, x.ChangedBy, x.Reason, x.CreatedAt)).ToArray(),
         a.AssignedOfficerId, a.ResubmitCount, a.SubmittedAt is null ? 0 : a.ResubmitCount + 1, a.Notes, a.DocumentsReadyAt, a.WardCode, a.ReceiptNumber, a.ReceivedAt, a.AppointmentDate, a.FirstSubmittedAtUtc, a.DueAtUtc, a.DocumentsReadyAt, a.DeadlineStatus, a.DeadlinePolicyCode, a.DeadlinePolicyVersion, a.DeadlineCalendarCode, a.DeadlineCalendarVersion, a.DeadlinePausedAtUtc, JsonSerializer.Deserialize<DeadlineEvent[]>(a.DeadlineHistory), a.CategoryId, a.CategoryName, a.AssignedOfficerName, a.AssignedAt, a.AssignmentVersion, a.AssignmentHistory.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).Select(x => new AssignmentHistoryDto(x.Id, x.Action, x.FromOfficerId, x.ToOfficerId, x.ActorId, x.Reason, x.CreatedAt, x.FromOfficerName, x.ToOfficerName, x.ActorName)).ToArray(), a.ApplicantName, a.CaseName,
-        DeadlineOutcomes.Of(a.DeadlineStatus, a.DueAtUtc, a.DocumentsReadyAt, a.DeadlinePausedAtUtc, a.Status, DateTime.UtcNow), DeadlineOutcomes.LateWorkingMinutes(a));
+        DeadlineOutcomes.Of(a.DeadlineStatus, a.DueAtUtc, a.DocumentsReadyAt, a.DeadlinePausedAtUtc, a.Status, DateTime.UtcNow), DeadlineOutcomes.LateWorkingMinutes(a)).WithCancellation(a);
 }
 public sealed record ApplicationSummaryDto(Guid Id, string? ApplicationCode, Guid ProcedureId,
     string ProcedureTitle, string Status, DateTime CreatedAt, DateTime? SubmittedAt, string? WardCode = null, Guid? AssignedOfficerId = null, DateTime? FirstSubmittedAtUtc = null, DateTime? DueAtUtc = null, DateTime? DocumentsReadyAtUtc = null, string DeadlineStatus = "UNKNOWN", DateTime? DeadlinePausedAtUtc = null, int? CategoryId = null, string? CategoryName = null, string? AssignedOfficerName = null, DateTime? AssignedAt = null, int ResubmitCount = 0, long AssignmentVersion = 0, string? ApplicantName = null,

@@ -67,6 +67,7 @@ public static class WorkflowSecurity
                 c.User.IsInRole("MANAGER") && c.User.HasClaim("permissions", "workflow.staffing.manage")));
             // Assignment management (remote: ManagerAssignmentController)
             options.AddPolicy("workflow.assign.manage", p => p.RequireAuthenticatedUser().RequireClaim("permissions", "workflow.assign.manage").RequireRole("MANAGER"));
+            options.AddPolicy("workflow.manager.cancel", p => p.RequireAuthenticatedUser().RequireRole("MANAGER").RequireClaim("permissions", "workflow.manager.cancel"));
             // Dispatch policies (local: ManagerDispatchController)
             foreach (var permission in new[] { "workflow.dispatch.read", "workflow.dispatch.write" })
                 options.AddPolicy(permission, p => p.RequireAuthenticatedUser().RequireRole("MANAGER").RequireClaim("permissions", permission));
