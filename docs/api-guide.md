@@ -701,7 +701,7 @@ Manager tùy ý chọn role quản trị trong body. Không ghi mật khẩu th�
 
 **Cách dùng:** Gửi Bearer, không body. Admin nhận toàn bộ phường; Manager chỉ nhận phường mình.
 
-**Kết quả:** 200 mảng `{id,code,name}`. Đây là phường công tác, không suy ra từ địa chỉ hồ sơ.
+**Kết quả:** 200 mảng `{id,code,name,status,statusChangedAtUtc}` gồm cả phường đã ngừng (từ 23/12/2026). Lọc tùy chọn `?status=ACTIVE,NOT_ACCEPTING`; giá trị lạ → `400 ward.invalid_status_filter`. Đây là phường công tác, không suy ra từ địa chỉ hồ sơ.
 
 **Trường hợp sai:** 403 nếu Manager chưa có phường. Admin nhận mảng rỗng thì tạo phường trước.
 
@@ -716,7 +716,7 @@ Manager tùy ý chọn role quản trị trong body. Không ghi mật khẩu th�
 **Cách dùng:** Gửi ví dụ `{ "code": "DEMO_A", "name": "Phường minh họa A" }`.
 Code tối đa 50, chỉ chữ ASCII/số/gạch ngang/gạch dưới, chuẩn hóa chữ hoa; name tối đa 255.
 
-**Kết quả:** 201 `{id,code,name}`. Giữ ID để gán tài khoản ở API 58.
+**Kết quả:** 201 `{id,code,name,status,statusChangedAtUtc}`, `status` là `ACTIVE`. Giữ ID để gán tài khoản ở API 58.
 
 **Trường hợp sai:** Thiếu/sai trường → 400; mã trùng → 409; Manager gọi → 403.
 Tạo phường không tự tạo tài khoản Manager.
@@ -735,7 +735,7 @@ Body rỗng `{}` cũng có wardId null, vì vậy FE phải gửi rõ lựa ch�
 **Kết quả:** 204, cập nhật phường và thu hồi refresh token của tài khoản được chuyển.
 Phạm vi IAM được kiểm tra lại từ DB ngay cả với access token cũ; user/me trả wardId mới.
 
-**Trường hợp sai:** User/phường không có → 404; Manager gọi → 403. Gỡ phường khỏi Manager
+**Trường hợp sai:** User/phường không có → 404; Manager gọi → 403. Phường INACTIVE → `409 ward.inactive` (NOT_ACCEPTING vẫn gán được). Gỡ phường khỏi Manager
 khiến Manager mất quyền quản lý cán bộ cho đến khi được gán lại. Không tự chuyển toàn bộ
 Front Desk theo khi chuyển Manager; Admin phải xử lý từng tài khoản cần chuyển.
 
@@ -3179,7 +3179,8 @@ FE nên chọn từ API danh mục thay vì nhập ID tự do.
 
 **Mục đích:** cung cấp danh sách phường/xã tiếp nhận để công dân chọn khi tạo hồ sơ.
 
-**Cách gọi:** công khai, không body. Trả 200 `[{id,code,name}]` sắp xếp theo code.
+**Cách gọi:** công khai, không body. Trả 200 `[{id,code,name,status,statusChangedAtUtc}]` sắp xếp theo code.
+Từ 23/12/2026 mặc định **chỉ trả phường ACTIVE** (đang nhận hồ sơ mới). Thêm `?includeInactive=true` để lấy mọi phường, dùng khi hiện tên phường của hồ sơ cũ.
 Đây là các phường đã tạo trong IAM, không tự đồng bộ danh mục hành chính quốc gia.
 Danh sách rỗng cần Admin tạo phường qua API quản trị hiện có.
 
@@ -5785,3 +5786,51 @@ Gợi ý FE: thẻ/ô cảnh báo "N hồ sơ đang gắn cán bộ không còn 
 Hồ sơ được gỡ: UNDER_REVIEW → SUBMITTED, SUBMITTED và NEED_REVISION giữ trạng thái; hồ sơ vào hàng chờ chung, cán bộ đang trong ca nhận được. `skipped`: `NOT_FOUND`, `NOT_ASSIGNED` (đã không còn cán bộ), `USE_TRANSFER` (DOCUMENTS_READY — chuyển trực tiếp cho cán bộ khác bằng `POST /api/v1/manager/applications/{id}/assignments`), `INVALID_STATUS` (đã tiếp nhận/kết thúc), `OFFICER_AVAILABLE` (cán bộ đã xử lý được trở lại). Một hồ sơ bị bỏ qua không làm hỏng cả lô. Sau khi gọi: tải lại danh sách mục 2 và danh sách điều phối.
 
 **Cách dùng sai thường gặp:** gửi ID từ danh sách cũ sau khi cán bộ đã được mở khóa → `OFFICER_AVAILABLE`, không có gì thay đổi; muốn giao thẳng cho người cụ thể thì dùng API chuyển cán bộ có sẵn thay vì gỡ.
+
+## Sửa tên, ngừng hoạt động phường theo 2 bước và Manager đóng hồ sơ (WARD-LIFECYCLE-1223, 23/12/2026)
+
+Trạng thái phường: `ACTIVE` → `stop-accepting` → `NOT_ACCEPTING` → `deactivate` → `INACTIVE`; `reactivate` đưa về `ACTIVE` từ hai trạng thái sau. Không có đường đi thẳng ACTIVE → INACTIVE, không xóa phường, không đổi mã phường, không tự chuyển hồ sơ sang phường khác.
+
+### API quản trị phường (IAM)
+
+Quyền: IT_ADMIN đang hoạt động có `iam.wards.manage`. `WardDto` = `{id,code,name,status,statusChangedAtUtc}`. Phường không tồn tại → `404 ward.not_found`.
+
+| API | Dùng khi | Thành công | Lỗi thường gặp |
+|---|---|---|---|
+| `PUT /api/v1/accounts/wards/{wardId}` body `{"name":"Phường mới"}` | Sửa tên | 200 WardDto | `400 ward.invalid_name` (trống/quá 255), `400 ward.code_immutable` (gửi kèm `code`), `409 ward.name_taken` (trùng phường khác, không phân biệt hoa thường) |
+| `POST …/{wardId}/stop-accepting` | Bước 1: ngừng nhận hồ sơ mới | 200 WardDto NOT_ACCEPTING; gọi lại vẫn 200 | `409 ward.invalid_status` nếu đang INACTIVE |
+| `GET …/{wardId}/deactivation-check` | Xem trước số còn lại, không đổi gì | 200 `{status,activeStaffCount,openApplicationCount,documentsReadyCount,canDeactivate}` | `503 ward.workflow_unavailable` |
+| `POST …/{wardId}/deactivate` | Bước 2: ngừng hẳn | 200 WardDto INACTIVE kèm `documentsReadyCount` | `409 ward.invalid_status` nếu còn ACTIVE; `409 ward.not_empty`; `503 ward.workflow_unavailable` |
+| `POST …/{wardId}/reactivate` | Mở lại | 200 WardDto ACTIVE | — |
+
+`409 ward.not_empty` có thêm ở cấp ngoài cùng của ProblemDetails: `activeStaffCount`, `openApplicationCount`, `documentsReadyCount`. Cách xử lý: xử lý hoặc đóng hết hồ sơ dở dang (SUBMITTED, UNDER_REVIEW, NEED_REVISION) trước, rồi chuyển phường, gỡ phường (`wardId = null`) hoặc khóa tài khoản cán bộ. DOCUMENTS_READY chỉ để cảnh báo, không chặn.
+
+`503 ward.workflow_unavailable`: IAM chưa đếm được hồ sơ (Workflow lỗi hoặc thiếu cấu hình `Workflow:BaseUrl`/`Analytics:ServiceKey`). Phường không bị đổi; thử lại sau.
+
+### Ảnh hưởng khi tạo và nộp hồ sơ (Workflow)
+
+`POST /api/v1/applications` và `POST /api/v1/applications/{id}/submit`: phường NOT_ACCEPTING → `409 ward.not_accepting`; INACTIVE → `409 ward.inactive`; không xác minh được với IAM → `503 application.iam_unavailable`, bản nháp giữ nguyên. Nộp lại hồ sơ NEED_REVISION, cán bộ xử lý và công dân hủy nháp không bị chặn.
+
+### Manager đóng hồ sơ tiền kiểm
+
+`POST /api/v1/manager/applications/{id}/cancel`, Bearer MANAGER có `workflow.manager.cancel`:
+
+```json
+{ "reason": "Công dân không bổ sung giấy tờ sau nhiều lần nhắc", "expectedAssignmentVersion": 3 }
+```
+
+`reason` bắt buộc 5–500 ký tự và **được gửi cho công dân**, vì vậy không ghi nội dung nội bộ. `expectedAssignmentVersion` tùy chọn. Thành công trả 200 `{application, assignedOfficerId, resubmitCount, currentVersionNumber}` như các API phân công, hồ sơ CANCELLED, cán bộ được gỡ. Đây là đóng tiền kiểm, không phải từ chối hành chính.
+
+| Lỗi | Nguyên nhân / xử lý |
+|---|---|
+| `400 invalid_input` | Lý do thiếu hoặc sai độ dài |
+| `403 forbidden` | Hồ sơ phường khác hoặc hồ sơ của chính Manager. Thiếu quyền/vai trò cũng 403 nhưng do bước phân quyền trả |
+| `404 application.not_found` | Không có hồ sơ |
+| `409 application.invalid_status` | Hồ sơ không ở SUBMITTED, UNDER_REVIEW, NEED_REVISION (kể cả đã đóng) |
+| `409 application.version_conflict` | Phân công vừa đổi; tải lại hồ sơ |
+
+`ApplicationDto` có thêm `cancelledBy` (`CITIZEN`/`MANAGER`/null) và `cancelReason`. FE hiện "Phường đã đóng hồ sơ: {cancelReason}" khi `cancelledBy = MANAGER`. Danh sách hồ sơ rút gọn không có hai trường này.
+
+### API nội bộ
+
+`GET /internal/wards/{wardCode}/application-counts`, header `X-Analytics-Key`; trả `{openApplicationCount, documentsReadyCount}`; sai khóa 401. Chỉ IAM gọi, không mở qua Gateway cho FE.
