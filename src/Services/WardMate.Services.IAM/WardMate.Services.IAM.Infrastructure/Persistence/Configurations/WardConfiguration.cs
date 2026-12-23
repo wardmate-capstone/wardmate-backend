@@ -13,5 +13,7 @@ public sealed class WardConfiguration : IEntityTypeConfiguration<Ward>
         b.Property(x => x.Code).HasMaxLength(50).IsRequired();
         b.HasIndex(x => x.Code).IsUnique();
         b.Property(x => x.Name).HasMaxLength(255).IsRequired();
+        b.Property(x => x.Status).HasMaxLength(20).HasDefaultValue(WardStatuses.Active).IsRequired();
+        b.ToTable(t => t.HasCheckConstraint("ck_wards_status", "status IN ('ACTIVE', 'NOT_ACCEPTING', 'INACTIVE')"));
     }
 }

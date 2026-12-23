@@ -583,6 +583,18 @@ namespace WardMate.Services.IAM.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(255)")
                         .HasColumnName("name");
 
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("ACTIVE")
+                        .HasColumnName("status");
+
+                    b.Property<DateTime?>("StatusChangedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("status_changed_at_utc");
+
                     b.HasKey("Id")
                         .HasName("pk_wards");
 
@@ -590,7 +602,10 @@ namespace WardMate.Services.IAM.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_wards_code");
 
-                    b.ToTable("wards", (string)null);
+                    b.ToTable("wards", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_wards_status", "status IN ('ACTIVE', 'NOT_ACCEPTING', 'INACTIVE')");
+                        });
                 });
 
             modelBuilder.Entity("WardMate.Services.IAM.Domain.Entities.WelcomeEmail", b =>
