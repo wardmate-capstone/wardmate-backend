@@ -6819,3 +6819,10 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Chưa đạt mục tiêu tiết kiệm:** sau hơn 5 phút chỉ `gotenberg` về 0 bản; 6 dịch vụ còn lại vẫn 1 bản. Nguyên nhân nhiều khả năng: `SystemHealthWorker` của AnalyticsSystem (`SystemHealth__Enabled=true`) định kỳ gọi `/health/ready` của IAM, Catalog, Workflow, DocumentForm, AIOCR qua Gateway nên chúng không rảnh. Cần tắt hoặc giãn chu kỳ, chờ chủ dự án duyệt.
 - **Trước demo:** `az containerapp update -g rg-wardmate -n <APP> --min-replicas 1` cho 7 app.
 - **Không đổi:** code, image, migration, secret.
+
+### AZURE-CREDIT-1223 — bổ sung: SystemHealth giữ nguyên, sự cố kết nối DB ngắn — 2026-12-23 (UTC+07)
+
+- Chủ dự án duyệt tắt `SystemHealth__Enabled` rồi đổi ý ("Ngừng không tắt"). Lệnh tắt đã áp dụng lúc 09:29:33 trước khi kịp dừng; đã đặt lại `true` ngay sau đó. Kết quả cuối: `SystemHealth__Enabled=true`, không đổi so với ban đầu.
+- **Ảnh hưởng:** hai lần khởi động lại `analytics-system` liên tiếp làm IAM, ProcedureCatalog, AnalyticsSystem trả `/health/ready` 503 (quan sát từ khoảng 09:30 đến 09:32), tự hồi phục 200 lúc 09:33. Lỗi: `EMAXCONNSESSION max clients reached in session mode - pool_size: 15` của Supabase session pooler (cổng 5432); 3 dịch vụ này dùng chung một project Supabase. Workflow, AIOCR, DocumentForm không bị.
+- **Bài học:** không khởi động lại liên tiếp các dịch vụ dùng chung project này; mỗi lần cách nhau vài phút. Khi dựng lại trên Azure mới nên đặt `Maximum Pool Size` nhỏ trong chuỗi kết nối và không chạy song song Azure cũ với Azure mới.
+- **Hướng tiếp:** chủ dự án cho biết có gói Azure khác của một thành viên; chờ được cấp quyền rồi dựng lại theo `docs/azure/rebuild-from-export.sh`.
