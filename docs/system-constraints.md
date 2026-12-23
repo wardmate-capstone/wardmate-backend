@@ -1680,3 +1680,22 @@ Nguồn: ApplicationConsultation.cs, ConsultationService.cs, DispatchService.cs,
 - Lịch sử: 2026-12-17 (LEAVE-DAYS-1217) sửa `WF-WS-11`: ngày không có ca trong khoảng nghỉ tính 0 ngày trong `LeaveStatisticsCalculator` (hạn mức, số dư, thống kê). Không đổi API, không migration. Build 0/0, test 442/442 (InMemory); chưa deploy.
 - Lịch sử: 2026-12-16 (ASSIGN-GAPS-1216) thêm `WF-ASSIGN-RESUBMIT-01` (nộp lại khi cán bộ cũ đang nghỉ đã duyệt → tự gỡ, báo Manager), `WF-ASSIGN-STRANDED-01` (Manager xem/gỡ hàng loạt hồ sơ kẹt ở cán bộ bị khóa/rời phường/mất vai trò/lĩnh vực/đang nghỉ), ghi quyết định `WF-PROC-DRAFT-01`. Không migration. Build 0/0, test 438/438; chưa deploy.
 - Lịch sử: 2026-12-23 (DB-POOL-1223) thêm `DB-POOL-01` (giới hạn pool kết nối cho IAM/ProcedureCatalog/AnalyticsSystem). Chỉ đổi cấu hình Azure, không đổi code, không migration; đã áp dụng trên Azure mới.
+
+### Vòng đời phường và Manager đóng hồ sơ (23/12/2026, WARD-LIFECYCLE-1223)
+
+- **WARD-LIFECYCLE-01 — Ngừng hoạt động phường theo 2 bước.** `wards.status` chỉ nhận ACTIVE, NOT_ACCEPTING, INACTIVE (`ck_wards_status`, mặc định ACTIVE). Không xóa phường, không đổi mã, không tự chuyển hồ sơ.
+  - Tên: bỏ khoảng trắng đầu cuối, 1–255 ký tự, không trùng phường khác (không phân biệt hoa thường). Kiểm tra trùng chỉ áp dụng khi **sửa tên**; tạo phường vẫn chỉ kiểm tra trùng mã.
+  - `deactivate` chỉ từ NOT_ACCEPTING, khi không còn hồ sơ SUBMITTED/UNDER_REVIEW/NEED_REVISION và không còn tài khoản nội bộ đang hoạt động thuộc phường (mọi vai trò khác REGISTERED_CITIZEN; tài khoản đã khóa không tính). DOCUMENTS_READY không chặn, luôn trả `documentsReadyCount`.
+  - IAM đếm hồ sơ qua API nội bộ của Workflow, không đọc DB Workflow. Không đếm được (lỗi mạng, thiếu trường, thiếu cấu hình) → `503`, không bao giờ coi là 0.
+  - NOT_ACCEPTING/INACTIVE chặn tạo nháp và nộp lần đầu. Nộp lại NEED_REVISION, xử lý của cán bộ, công dân hủy nháp không bị chặn.
+  - INACTIVE chặn gán phường và tạo tài khoản MANAGER, PROCEDURE_MANAGER, FRONT_DESK_OFFICER vào phường (`409 ward.inactive`).
+  - Audit RBAC: `WARD_UPDATED`, `WARD_STOPPED_ACCEPTING`, `WARD_DEACTIVATED`, `WARD_REACTIVATED`; gọi lặp không đổi trạng thái thì không ghi.
+  - **Giới hạn:** mở khóa một tài khoản cũ vẫn thuộc phường INACTIVE không bị chặn, nên phường đó có thể lại có cán bộ hoạt động; cần chuyển phường trước khi mở khóa. Kiểm tra trạng thái lúc tạo/nộp là gọi HTTP trước khi lưu, không khóa chung với IAM: yêu cầu nộp đang chạy đúng lúc bấm `stop-accepting` vẫn có thể lọt.
+  - Cấu hình IAM: `Workflow:BaseUrl`, `Analytics:ServiceKey` (≥ 32 byte, cùng giá trị với Workflow). Thiếu thì chỉ `deactivate`/`deactivation-check` trả 503.
+  - Nguồn: IAM `Persistence/WardAdministration.cs`, `WardApplicationCounter.cs`, `StaffAdministration.cs`; Workflow `IWorkflowDirectory.cs` (`WardAcceptance`), `WorkflowRequests.cs`, `WorkflowAnalyticsSource.WardCounts`.
+- **WF-MANAGER-CANCEL-01 — Manager đóng hồ sơ tiền kiểm (chủ dự án duyệt 23/12/2026).** Đây là **ngoại lệ duy nhất** của quy tắc MANAGER chỉ giám sát, không tự đổi trạng thái hồ sơ của cán bộ. Điều kiện: role MANAGER + `workflow.manager.cancel`, đúng phường, không phải hồ sơ của mình, trạng thái SUBMITTED/UNDER_REVIEW/NEED_REVISION, lý do 5–500 ký tự. Không phải từ chối hành chính.
+  - Trong một giao dịch: ghi lịch sử → CANCELLED với người đóng và lý do; bỏ tạm dừng hạn; gỡ cán bộ (ghi `RELEASE`, tăng `assignmentVersion`) nếu có. Không mở lại hay nộp lại được.
+  - Lần lưu này chỉ phát sự kiện STATUS CANCELLED cho công dân, **không** phát RELEASE cho hàng chờ phường. Ngoại lệ của NOTIFY-TEXT-01: thông báo chứa lý do đóng vì lý do này viết cho công dân. Cán bộ được gỡ không có thông báo riêng.
+  - Yêu cầu tham vấn còn mở của hồ sơ không tự đóng; Manager vẫn đóng được như trước.
+  - Nguồn: `ManagerCancelRequests.cs`, `WorkflowOutbox.cs`, `NotificationInboxWorker.cs`; quyền seed ở migration IAM `20261223152021_ManagerCancelPermission`.
+- Lịch sử: 2026-12-23 (WARD-LIFECYCLE-1223) thêm `WARD-LIFECYCLE-01`, `WF-MANAGER-CANCEL-01`. Migration IAM `20261223151921_WardLifecycle`, `20261223152021_ManagerCancelPermission`. Build 0/0, test 484/484 (InMemory, HTTP giả); chưa deploy.
