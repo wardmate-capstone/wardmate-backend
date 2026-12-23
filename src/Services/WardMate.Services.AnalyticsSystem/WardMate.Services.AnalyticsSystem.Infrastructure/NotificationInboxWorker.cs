@@ -95,7 +95,7 @@ public sealed class NotificationInboxWorker(IServiceScopeFactory scopes, IConfig
             "SUBMITTED" => e.Resubmitted == true ? "Hồ sơ đã gửi lại tiền kiểm" : "Hồ sơ đã gửi tiền kiểm",
             "UNDER_REVIEW" => "Giấy tờ đang được kiểm tra", "NEED_REVISION" => "Hồ sơ yêu cầu bổ sung",
             "OFFICIALLY_RECEIVED" => "Hồ sơ đã được tiếp nhận tại quầy",
-            "CANCELLED" => "Hồ sơ đã được hủy",
+            "CANCELLED" => e.WardCloseReason is null ? "Hồ sơ đã được hủy" : "Hồ sơ đã bị phường đóng",
             "DOCUMENTS_READY" => "Giấy tờ đã sẵn sàng để mang đến phường",
             "APPROVED" or "REJECTED" => "Cập nhật hồ sơ từ luồng cũ", _ => "Trạng thái hồ sơ đã thay đổi"
         },
@@ -130,7 +130,8 @@ public sealed class NotificationInboxWorker(IServiceScopeFactory scopes, IConfig
             "NEED_REVISION" => $"Hồ sơ {code} cần bổ sung. Mở hồ sơ để xem nhận xét của cán bộ và gửi lại.",
             "DOCUMENTS_READY" => $"Giấy tờ của hồ sơ {code} đã đủ. Mang bản giấy và mã QR đến Bộ phận Một cửa.",
             "OFFICIALLY_RECEIVED" => $"Hồ sơ {code} đã được tiếp nhận tại quầy.",
-            "CANCELLED" => $"Hồ sơ {code} đã được hủy.",
+            "CANCELLED" => e.WardCloseReason is null ? $"Hồ sơ {code} đã được hủy."
+                : $"Phường đã đóng hồ sơ tiền kiểm {code}. Lý do: {e.WardCloseReason}",
             _ => $"Hồ sơ {code} có cập nhật. Vui lòng mở hồ sơ để xem chi tiết."
         };
     }

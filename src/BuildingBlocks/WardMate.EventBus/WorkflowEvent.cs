@@ -5,7 +5,9 @@ public sealed record WorkflowEvent(Guid EventId, int Version, Guid ApplicationId
     Guid? AssignedOfficerId, string WardCode, string ApplicationCode, string Kind, string Status, DateTime OccurredAt, Guid? PreviousOfficerId = null, string? AssignmentAction = null,
     StaffingNotice? Staffing = null,
     // NOTIFY-RESUBMIT-01: STATUS SUBMITTED sinh từ NEED_REVISION (người dân nộp lại). Null ở sự kiện cũ.
-    bool? Resubmitted = null);
+    bool? Resubmitted = null,
+    // WF-MANAGER-CANCEL-01: lý do Manager phường đóng hồ sơ (viết cho công dân). Null khi công dân tự hủy và ở sự kiện cũ.
+    string? WardCloseReason = null);
 
 public sealed record StaffingNotice(Guid ResourceId, Guid OfficerId, bool NotifyManagers);
 
