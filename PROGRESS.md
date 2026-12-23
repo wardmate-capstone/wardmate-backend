@@ -6864,3 +6864,11 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - Đã bật cho Workflow (khóa ký ngẫu nhiên lưu trong secret `audit-key-workflow` của application-workflow và analytics-system). Nơi nhận trả 500: `42703 column "ReceivedAtUtc" of relation "business_audit_events" does not exist`. Bảng `analytics.business_audit_events` trên Azure (0 dòng) lệch migration `20261102024750_BusinessAuditCollector`: có `EntityId`, `ActorRole`, `IpAddress`, `IngestedAtUtc`, thiếu `ReceivedAtUtc` và 4 index, không có trigger append-only.
 - Đã đặt lại `Audit__RelayEnabled=false`; giữ khóa và `Audit__CollectorUrl` để bật lại sau. Không đổi database. Sự kiện vẫn nằm nguyên trong outbox.
 - **Cần chủ dự án duyệt:** tạo lại bảng rỗng theo đúng migration rồi bật lại Workflow. API đọc `/api/v1/system/audit-events` cũng truy vấn các cột này nên nhiều khả năng đang lỗi (chưa gọi thử bằng token).
+
+### AUDIT-RELAY-1223 (tiếp) — Đã sửa bảng nhận và bật cho Workflow — 2026-12-23 21:55–22:05 (UTC+07)
+
+- Chủ dự án duyệt "Sửa bảng và bật". Trong một transaction: khóa bảng, xác nhận 0 dòng, tạo lại `analytics.business_audit_events` theo migration `20261102024750_BusinessAuditCollector` (10 cột, 5 index gồm khóa chính, 2 trigger append-only) và tạo hàm còn thiếu `analytics.reject_audit_mutation()`. Thử DELETE bị chặn đúng. Không sửa code hay lịch sử migration.
+- Bật lại `Audit__RelayEnabled=true` cho application-workflow. Đo lúc 21:57: 30/5.086 sự kiện đã gửi, nơi nhận có đúng 30, không còn lỗi; tốc độ khoảng 2,5 giây/sự kiện nên dồn hết phần tồn mất khoảng 3,5 giờ nếu dịch vụ chạy liên tục.
+- Kiểm tra: health 8/8 200; 40 lượt đọc (2 đợt 20 song song) đều 200, chậm nhất 1,7 giây; log 4 dịch vụ không có lỗi kết nối. Không chạy build/test vì không đổi code.
+- Chưa làm: gọi `/api/v1/system/audit-events` bằng tài khoản IT_ADMIN; bật cho IAM, ProcedureCatalog, DocumentForm, AIOCR, Notifications (thiếu migration `TransactionalAuditSource*`) và Analytics (migration đã ghi nhưng không có trigger). Bảng `analytics.audit_logs` cũng đang thiếu 2 trigger append-only so với migration.
+- Tắt khi cần: đặt `Audit__RelayEnabled=false` cho `wardmate-application-workflow`; sự kiện vẫn được giữ trong outbox.
