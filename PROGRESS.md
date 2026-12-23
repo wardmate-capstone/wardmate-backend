@@ -6832,3 +6832,11 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - Chủ dự án duyệt xuất cấu hình. Đã xuất 8 Container App (env, ingress, scale, probe) kèm giá trị secret, môi trường, danh sách tài nguyên, repo ACR và image đang chạy ra `E:\Code\CODE_FPT\9\SEP490\azure-export-20261223\` (ngoài repo, giới hạn quyền đọc, **chứa secret, không commit**). Chỉ đọc, không khởi động lại dịch vụ.
 - Đối chiếu: 7 app có secret đều đủ giá trị, không thiếu `secretRef`; gotenberg không dùng secret. Lần này giữ được JWT key và mật khẩu RabbitMQ (khác AZURE-OUTAGE-1120).
 - **Trước khi dựng lại:** `docs/azure/rebuild-from-export.sh` đang gắn cứng subscription, domain cũ và đường dẫn bản xuất 20/11; phải sửa `SUB`, `OLD`, `EXP` và phần secret để dùng bản xuất mới.
+
+### AZURE-MOVE-1223 — Giai đoạn 1: chuẩn bị Azure mới — 2026-12-23 (UTC+07)
+
+- Chủ dự án duyệt giai đoạn 1 trên subscription của thành viên khác trong nhóm (`ace91546-…`, Azure for Students, $100/$100). Tạo RG `rg-wardmate`, ACR `acrwardmateng26` (Basic), storage `stwardmateng26` (không cho truy cập công khai, TLS 1.2), 5 container blob, môi trường `cae-wardmate` (Japan East, không Log Analytics). Domain mới: `blacksky-02612cf9.japaneast.azurecontainerapps.io`.
+- Chép 7 image đang chạy sang ACR mới (`az acr import`, tag `migrated-20261223`), không build lại; gotenberg dùng image công khai.
+- Chép Blob trực tiếp từ kho cũ sang kho mới: 254 file / 32.271.226 byte (form-templates 181, procedure-sources 13, wardmate-backups 17, workflow-leave-documents 43, wardmate-files 0); tên, kích thước, MD5, content type không lệch.
+- `docs/azure/rebuild-from-export.sh`: trỏ sang subscription/domain/bản xuất mới, lấy secret từ `secrets/` (giữ JWT và RabbitMQ), `blob-connection` lấy từ kho mới, chặn bước `apps` nếu chưa đặt `OLD_STOPPED=yes`. Mới kiểm tra cú pháp (`bash -n`), **chưa chạy bước `apps`**.
+- **Chưa làm (giai đoạn 2, chờ chủ dự án chọn giờ):** dừng 8 app cũ, chép nốt Blob phát sinh, tạo 8 app mới, kiểm tra health, FE đổi `VITE_*_API_URL` (`docs/fe-handoff-2026-12-23-azure-move.md`), tạo budget. Bên cũ chưa bị thay đổi. Không sửa code nên không chạy build/test.
