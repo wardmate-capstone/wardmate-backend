@@ -6809,3 +6809,13 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Hiệu lực khi bật:** chỉ bỏ điều kiện NO_ACTIVE_SHIFT; cán bộ đang nghỉ phép đã duyệt vẫn bị chặn; phường/vai trò/lĩnh vực giữ nguyên; `assignment-candidates` và consultations trả header `X-Staffing-Shift-Check: skipped`.
 - **FE nghiệm thu (ngoài giờ):** (1) cán bộ không ca "Nhận xử lý" → 200, UNDER_REVIEW; (2) `assignment-candidates` có header skipped, không còn NO_ACTIVE_SHIFT; (3) phân công cho cán bộ ngoài ca đúng phường/lĩnh vực → 200; (4) cán bộ đang nghỉ phép đã duyệt "Nhận xử lý" → vẫn 409 `application.no_active_shift`; (5) sau khi tắt lại: cán bộ không ca → 409.
 - **ĐANG BẬT — phải tắt khi FE test/demo xong:** `az containerapp update -g rg-wardmate -n wardmate-application-workflow --set-env-vars Staffing__SkipShiftCheck=false`. Mọi lần deploy Workflow trong thời gian này phải giữ biến = `true`.
+
+## AZURE-CREDIT-1223 — Sao lưu Blob và hạ minReplicas vì sắp hết credit — 2026-12-23 (UTC+07)
+
+- **Bối cảnh:** chủ gói Azure for Students (AZURE-REBUILD-1120) báo Education còn `$8 out of $100`, hạn 20/11/2027; chi phí tháng 12 `$69.82`, tháng 11 `$26.37` → tổng `$96.19`, nên thực tế có thể chỉ còn khoảng `$3.8`. `spendingLimit: On`: hết credit thì subscription bị khóa như AZURE-OUTAGE-1120. Mức tốn khoảng $2.5–3/ngày. Chủ dự án duyệt "Sao lưu và hạ 7".
+- **Sao lưu Blob `stwardmate6ll4` → `E:\wm-blob` (ngoài repo, có dữ liệu người dùng, không commit):** 254 file / 32.271.226 byte: `form-templates` 181, `procedure-sources` 13, `wardmate-backups` 17, `workflow-leave-documents` 43 (`wardmate-files` trống). Số file, tổng byte và MD5 khớp với cloud.
+  - 15 file `form-templates` có đường dẫn trên máy khác tên blob (13 blob có tiền tố `form-templates/` bị Azure CLI bỏ khi tải). Khi khôi phục phải dùng tên gốc và MD5 trong `E:\wm-blob\form-templates-manifest.json`.
+- **minReplicas 1 → 0 (Cloud Shell, 09:17 UTC+07):** gateway, iam, procedure-catalog, documentform, application-workflow, aiocr, gotenberg → `Succeeded`; `analytics-system` giữ 1; max 2 không đổi. `/health/ready` 6 dịch vụ và Gateway `/health` → 200. `Staffing__SkipShiftCheck` vẫn `true`.
+- **Chưa đạt mục tiêu tiết kiệm:** sau hơn 5 phút chỉ `gotenberg` về 0 bản; 6 dịch vụ còn lại vẫn 1 bản. Nguyên nhân nhiều khả năng: `SystemHealthWorker` của AnalyticsSystem (`SystemHealth__Enabled=true`) định kỳ gọi `/health/ready` của IAM, Catalog, Workflow, DocumentForm, AIOCR qua Gateway nên chúng không rảnh. Cần tắt hoặc giãn chu kỳ, chờ chủ dự án duyệt.
+- **Trước demo:** `az containerapp update -g rg-wardmate -n <APP> --min-replicas 1` cho 7 app.
+- **Không đổi:** code, image, migration, secret.
