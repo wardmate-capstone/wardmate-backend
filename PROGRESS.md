@@ -6826,3 +6826,9 @@ FE handoff | 2026-11-12 16:04 +07:00 | docs/fe-handoff-tham-van-chuyen-mon.md: 9
 - **Ảnh hưởng:** hai lần khởi động lại `analytics-system` liên tiếp làm IAM, ProcedureCatalog, AnalyticsSystem trả `/health/ready` 503 (quan sát từ khoảng 09:30 đến 09:32), tự hồi phục 200 lúc 09:33. Lỗi: `EMAXCONNSESSION max clients reached in session mode - pool_size: 15` của Supabase session pooler (cổng 5432); 3 dịch vụ này dùng chung một project Supabase. Workflow, AIOCR, DocumentForm không bị.
 - **Bài học:** không khởi động lại liên tiếp các dịch vụ dùng chung project này; mỗi lần cách nhau vài phút. Khi dựng lại trên Azure mới nên đặt `Maximum Pool Size` nhỏ trong chuỗi kết nối và không chạy song song Azure cũ với Azure mới.
 - **Hướng tiếp:** chủ dự án cho biết có gói Azure khác của một thành viên; chờ được cấp quyền rồi dựng lại theo `docs/azure/rebuild-from-export.sh`.
+
+### AZURE-CREDIT-1223 — bổ sung: xuất cấu hình Azure — 2026-12-23 (UTC+07)
+
+- Chủ dự án duyệt xuất cấu hình. Đã xuất 8 Container App (env, ingress, scale, probe) kèm giá trị secret, môi trường, danh sách tài nguyên, repo ACR và image đang chạy ra `E:\Code\CODE_FPT\9\SEP490\azure-export-20261223\` (ngoài repo, giới hạn quyền đọc, **chứa secret, không commit**). Chỉ đọc, không khởi động lại dịch vụ.
+- Đối chiếu: 7 app có secret đều đủ giá trị, không thiếu `secretRef`; gotenberg không dùng secret. Lần này giữ được JWT key và mật khẩu RabbitMQ (khác AZURE-OUTAGE-1120).
+- **Trước khi dựng lại:** `docs/azure/rebuild-from-export.sh` đang gắn cứng subscription, domain cũ và đường dẫn bản xuất 20/11; phải sửa `SUB`, `OLD`, `EXP` và phần secret để dùng bản xuất mới.
