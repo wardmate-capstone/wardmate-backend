@@ -16,7 +16,7 @@ public sealed record AssignmentOfficerDto(Guid Id, string? FullName, string? War
     Task<Result<DirectoryPage>> List(DirectoryQuery query, CancellationToken ct);
     Task<Result<bool>> Assign(AssignCategoriesCommand command, CancellationToken ct);
     Task<AccessContextDto?> Access(Guid userId, CancellationToken ct);
-    Task<AssignmentOfficerDto?> AssignmentOfficer(Guid actor, Guid id, CancellationToken ct); Task<WardDto[]> Wards(CancellationToken ct);
+    Task<AssignmentOfficerDto?> AssignmentOfficer(Guid actor, Guid id, CancellationToken ct); Task<WardDto[]> Wards(bool includeInactive, CancellationToken ct);
 }
 public sealed class DirectoryHandlers(IUserDirectory store) : IRequestHandler<DirectoryQuery, Result<DirectoryPage>>, IRequestHandler<AssignCategoriesCommand, Result<bool>>
 {

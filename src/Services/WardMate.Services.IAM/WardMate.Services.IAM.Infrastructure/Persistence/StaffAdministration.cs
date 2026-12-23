@@ -29,13 +29,13 @@ public sealed class StaffAdministration(IamDbContext db, ManagementScope scope, 
         return Result<ManagedUserPage>.Success(new(items, page, pageSize, total));
     }
 
-    public async Task<Result<WardDto[]>> ListWards(Guid actorId, CancellationToken ct)
+    public async Task<Result<WardDto[]>> ListWards(Guid actorId, string[]? statuses, CancellationToken ct)
     {
         if (!await scope.CanManage(actorId, ct)) return Result<WardDto[]>.Failure(RbacErrors.Forbidden);
         var admin = await rbac.IsAdministrator(actorId, ct);
         var query = db.Wards.AsNoTracking().Where(w => admin || db.Users.Any(u => u.Id == actorId && u.WardId == w.Id));
-        return Result<WardDto[]>.Success(await query.OrderBy(w => w.Code)
-            .Select(w => new WardDto(w.Id, w.Code, w.Name)).ToArrayAsync(ct));
+        return Result<WardDto[]>.Success(await query.Where(w => statuses == null || statuses.Contains(w.Status)).OrderBy(w => w.Code)
+            .Select(w => new WardDto(w.Id, w.Code, w.Name, w.Status, w.StatusChangedAtUtc)).ToArrayAsync(ct));
     }
 
     public Task<Result<WardDto>> CreateWard(Guid actorId, string code, string name, CancellationToken ct) => rbac.Exclusive(async () =>
@@ -47,7 +47,7 @@ public sealed class StaffAdministration(IamDbContext db, ManagementScope scope, 
         var ward = new Ward { Code = normalized, Name = name.Trim() };
         db.Wards.Add(ward);
         rbac.Audit(actorId, "ward.created", null, null, null, JsonSerializer.Serialize(new { ward.Id, ward.Code }));
-        return Result<WardDto>.Success(new(ward.Id, ward.Code, ward.Name));
+        return Result<WardDto>.Success(new(ward.Id, ward.Code, ward.Name, ward.Status, ward.StatusChangedAtUtc));
     }, ct);
 
     public Task<Result<bool>> AssignWard(Guid actorId, Guid userId, Guid? wardId, CancellationToken ct) => rbac.Exclusive(async () =>
@@ -57,6 +57,8 @@ public sealed class StaffAdministration(IamDbContext db, ManagementScope scope, 
         if (user is null) return Result<bool>.Failure(RbacErrors.UserNotFound);
         if (wardId.HasValue && !await db.Wards.AnyAsync(w => w.Id == wardId, ct))
             return Result<bool>.Failure(new("iam.ward_not_found", "Không tìm thấy phường.", ErrorKind.NotFound));
+        if (wardId.HasValue && await db.Wards.AnyAsync(w => w.Id == wardId && w.Status == WardStatuses.Inactive, ct))
+            return Result<bool>.Failure(WardErrors.Inactive);
         var previousWardId = user.WardId;
         user.WardId = wardId;
         user.UpdatedAt = clock.GetUtcNow().UtcDateTime;
@@ -87,6 +89,7 @@ public sealed class StaffAdministration(IamDbContext db, ManagementScope scope, 
             var ward = wardId.HasValue ? await db.Wards.AsNoTracking().SingleOrDefaultAsync(w => w.Id == wardId, ct) : null;
             if (wardId.HasValue && ward is null)
                 return Result<ManagedUserDto>.Failure(new("iam.ward_not_found", "Không tìm thấy phường công tác hợp lệ.", ErrorKind.NotFound));
+            if (ward?.Status == WardStatuses.Inactive) return Result<ManagedUserDto>.Failure(WardErrors.Inactive);
             var username = rawUsername.Trim().ToLowerInvariant();
             var email = rawEmail.Trim().ToLowerInvariant();
             if (await db.Users.AnyAsync(u => u.Username == username || u.Email == email, ct))
@@ -117,6 +120,7 @@ public sealed class StaffAdministration(IamDbContext db, ManagementScope scope, 
         var wardId = admin ? input.WardId : actorWardId;
         var ward = await db.Wards.AsNoTracking().SingleOrDefaultAsync(w => w.Id == wardId, ct);
         if (ward is null) return Result<ManagedUserDto>.Failure(new("iam.ward_not_found", "Cần chọn phường công tác hợp lệ.", ErrorKind.NotFound));
+        if (ward.Status == WardStatuses.Inactive) return Result<ManagedUserDto>.Failure(WardErrors.Inactive);
         var username = input.Username.Trim().ToLowerInvariant();
         var email = input.Email.Trim().ToLowerInvariant();
         if (await db.Users.AnyAsync(u => u.Username == username || u.Email == email, ct))

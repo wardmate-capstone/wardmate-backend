@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Mvc;
 using WardMate.Services.IAM.API.Authorization;
 using WardMate.Services.IAM.API.Errors;
 using WardMate.Services.IAM.Application.Accounts;
+using WardMate.Services.IAM.Application.Common;
+using WardMate.Services.IAM.Domain.Entities;
 
 namespace WardMate.Services.IAM.API.Controllers;
 
@@ -39,9 +41,11 @@ public sealed class StaffAdministrationController(ISender sender) : ControllerBa
 
     [HttpGet("wards"), Authorize(Policy = "iam.wards.read")]
     [ProducesResponseType<WardDto[]>(200)]
-    public async Task<IActionResult> Wards(CancellationToken ct)
+    public async Task<IActionResult> Wards(CancellationToken ct, [FromQuery] string? status = null)
     {
-        var result = await sender.Send(new ListWardsQuery(ActorId), ct);
+        var statuses = status?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => x.ToUpperInvariant()).ToArray();
+        if (statuses?.Any(x => !WardStatuses.All.Contains(x)) == true) return Result<WardDto[]>.Failure(WardErrors.InvalidFilter).ToProblem(HttpContext);
+        var result = await sender.Send(new ListWardsQuery(ActorId, statuses is { Length: > 0 } ? statuses : null), ct);
         return result.IsSuccess ? Ok(result.Value) : result.ToProblem(HttpContext);
     }
 

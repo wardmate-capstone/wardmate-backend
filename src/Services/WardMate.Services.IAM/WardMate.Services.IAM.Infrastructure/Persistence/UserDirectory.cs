@@ -79,5 +79,7 @@ public sealed class UserDirectory(IamDbContext db, ManagementScope scope, IRbacS
             && x.UserRoles.Any(r => r.Role.RoleName == RoleNames.FrontDeskOfficer) && !x.UserRoles.Any(r => r.Role.RoleName == RoleNames.Manager))
             .Select(x => new AssignmentOfficerDto(x.Id, x.Profile == null ? null : x.Profile.FullName, x.Ward == null ? null : x.Ward.Code)).SingleOrDefaultAsync(ct);
     }
-    public Task<WardDto[]> Wards(CancellationToken ct) => db.Wards.AsNoTracking().OrderBy(x => x.Code).Select(x => new WardDto(x.Id, x.Code, x.Name)).ToArrayAsync(ct);
+    public Task<WardDto[]> Wards(bool includeInactive, CancellationToken ct) => db.Wards.AsNoTracking()
+        .Where(x => includeInactive || x.Status == WardMate.Services.IAM.Domain.Entities.WardStatuses.Active).OrderBy(x => x.Code)
+        .Select(x => new WardDto(x.Id, x.Code, x.Name, x.Status, x.StatusChangedAtUtc)).ToArrayAsync(ct);
 }

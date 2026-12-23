@@ -8,7 +8,7 @@ namespace WardMate.Services.IAM.Application.Accounts;
 
 public sealed record ListUsersQuery(Guid ActorId, int Page = 1, int PageSize = 20) : IRequest<Result<ManagedUserPage>>;
 public sealed record CreateFrontDeskCommand(Guid ActorId, CreateFrontDeskInput Input) : IRequest<Result<ManagedUserDto>>;
-public sealed record ListWardsQuery(Guid ActorId) : IRequest<Result<WardDto[]>>;
+public sealed record ListWardsQuery(Guid ActorId, string[]? Statuses = null) : IRequest<Result<WardDto[]>>;
 public sealed record CreateWardCommand(Guid ActorId, string Code, string Name) : IRequest<Result<WardDto>>;
 public sealed record AssignWardCommand(Guid ActorId, Guid UserId, Guid? WardId) : IRequest<Result<bool>>;
 
@@ -21,7 +21,7 @@ public sealed class StaffHandlers(IStaffAdministration store) :
 {
     public Task<Result<ManagedUserPage>> Handle(ListUsersQuery r, CancellationToken ct) => store.ListUsers(r.ActorId, r.Page, r.PageSize, ct);
     public Task<Result<ManagedUserDto>> Handle(CreateFrontDeskCommand r, CancellationToken ct) => store.CreateFrontDesk(r.ActorId, r.Input, ct);
-    public Task<Result<WardDto[]>> Handle(ListWardsQuery r, CancellationToken ct) => store.ListWards(r.ActorId, ct);
+    public Task<Result<WardDto[]>> Handle(ListWardsQuery r, CancellationToken ct) => store.ListWards(r.ActorId, r.Statuses, ct);
     public Task<Result<WardDto>> Handle(CreateWardCommand r, CancellationToken ct) => store.CreateWard(r.ActorId, r.Code, r.Name, ct);
     public Task<Result<bool>> Handle(AssignWardCommand r, CancellationToken ct) => store.AssignWard(r.ActorId, r.UserId, r.WardId, ct);
 }

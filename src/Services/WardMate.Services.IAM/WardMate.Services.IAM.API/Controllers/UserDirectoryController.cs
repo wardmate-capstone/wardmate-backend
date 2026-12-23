@@ -49,8 +49,9 @@ public sealed class UserDirectoryController(ISender sender, IUserDirectory direc
         var result = await directory.Access(Actor, ct);
         return result is null ? Unauthorized() : Ok(result);
     }
+    // WARD-LIFECYCLE-01: mặc định chỉ trả phường đang nhận hồ sơ; includeInactive=true để hiện tên phường của hồ sơ cũ.
     [HttpGet("/api/v1/wards"), AllowAnonymous]
     [ProducesResponseType<WardDto[]>(200)]
-    public async Task<IActionResult> Wards(CancellationToken ct) => Ok(await directory.Wards(ct));
+    public async Task<IActionResult> Wards(CancellationToken ct, [FromQuery] bool includeInactive = false) => Ok(await directory.Wards(includeInactive, ct));
 }
 
